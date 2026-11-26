@@ -133,6 +133,12 @@ function println(html = "") {
   output.innerHTML += html + "\n";
 }
 
+// Analytics events go to Google Tag Manager's dataLayer (no-op if GTM is blocked).
+function track(eventName, params = {}) {
+  window.dataLayer = window.dataLayer || [];
+  window.dataLayer.push({ event: eventName, ...params });
+}
+
 function scrollBottom() {
   screen.scrollTop = screen.scrollHeight;
 }
@@ -194,6 +200,7 @@ Tip: press <span class="white">Tab</span> to autocomplete commands and file name
       println(`<span class="error">download: ${escapeHtml(file)}: no such downloadable file</span>`);
       return;
     }
+    track("pdf_download", { source: "terminal" });
     pdfLink.click();
     println(`Downloading <span class="cyan">resume.pdf</span> ... done. Saved as <span class="white">Sandor_Norbert_Pinter_CV.pdf</span>`);
   },
@@ -224,6 +231,8 @@ function run(raw) {
   if (!trimmed) { scrollBottom(); return; }
   const [cmd, ...rest] = trimmed.split(/\s+/);
   const handler = COMMANDS[cmd];
+  // Log only known command names, never the raw input or arguments.
+  track("terminal_command", { command: handler ? cmd : "unknown" });
   if (handler) handler(rest.join(" "));
   else println(`<span class="error">command not found: ${escapeHtml(cmd)}</span>  (try 'help')`);
   scrollBottom();
@@ -662,7 +671,10 @@ function hideMobileGate() {
 if (isSmallScreen() && sessionStorage.getItem("cv-continue-anyway") !== "1") {
   showMobileGate();
 }
-mobileDownloadBtn.addEventListener("click", () => pdfLink.click());
+mobileDownloadBtn.addEventListener("click", () => {
+  track("pdf_download", { source: "mobile_gate" });
+  pdfLink.click();
+});
 mobileContinueBtn.addEventListener("click", () => {
   sessionStorage.setItem("cv-continue-anyway", "1");
   hideMobileGate();
