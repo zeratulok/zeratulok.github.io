@@ -366,3 +366,43 @@ body.light .mobile-gate-btn { background: #fff; border-color: #bbb; color: #222;
 body.light .mobile-gate-btn:hover { background: #eee; }
 body.light .mobile-gate-btn.primary { background: #0b6e91; border-color: #0b6e91; color: #fff; }
 body.light .mobile-gate-btn.primary:hover { background: #0d80a8; }
+
+/* ---------- Cookie consent banner: Accept and Reject are equally prominent ---------- */
+.cookie-banner {
+  display: none;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2500;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 14px 18px;
+  background: #1a1a1a;
+  border-top: 1px solid #333;
+  color: #ccc;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.cookie-banner.visible { display: flex; }
+.cookie-banner p { margin: 0; flex: 1 1 420px; }
+.cookie-banner a { color: #67e8f9; }
+.cookie-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.cookie-btn {
+  min-width: 150px;
+  background: #222;
+  border: 1px solid #555;
+  color: #ddd;
+  border-radius: 4px;
+  padding: 8px 14px;
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.cookie-btn:hover { background: #2e2e2e; }
+body.light .cookie-banner { background: #f7f7f7; border-top-color: #ccc; color: #333; }
+body.light .cookie-banner a { color: #0b6e91; }
+body.light .cookie-btn { background: #fff; border-color: #bbb; color: #222; }
+body.light .cookie-btn:hover { background: #eee; }

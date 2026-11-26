@@ -133,8 +133,38 @@ function println(html = "") {
   output.innerHTML += html + "\n";
 }
 
-// Analytics events go to Google Tag Manager's dataLayer (no-op if GTM is blocked).
+// ---------- Analytics consent (UK GDPR / PECR) ----------
+// Nothing from Google loads, and no analytics event is recorded, unless the visitor accepts.
+const GTM_ID = "GTM-MCXNB5CG";
+const CONSENT_KEY = "cv-analytics-consent"; // "granted" | "denied" | absent (not chosen yet)
+let gtmLoaded = false;
+
+function getConsent() {
+  try { return localStorage.getItem(CONSENT_KEY); } catch (e) { return null; }
+}
+function setConsent(value) {
+  try { localStorage.setItem(CONSENT_KEY, value); } catch (e) { /* storage blocked: choice lasts this page view */ }
+}
+function loadGTM() {
+  if (gtmLoaded) return;
+  gtmLoaded = true;
+  window.dataLayer = window.dataLayer || [];
+  window.dataLayer.push({ "gtm.start": new Date().getTime(), event: "gtm.js" });
+  const s = document.createElement("script");
+  s.async = true;
+  s.src = "https://www.googletagmanager.com/gtm.js?id=" + GTM_ID;
+  document.head.appendChild(s);
+}
+function clearAnalyticsCookies() {
+  document.cookie.split(";")
+    .map(c => c.split("=")[0].trim())
+    .filter(n => n === "_ga" || n.startsWith("_ga_") || n === "_gid" || n.startsWith("_gcl_"))
+    .forEach(n => { document.cookie = `${n}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`; });
+}
+
+// Analytics events go to Google Tag Manager's dataLayer, only after consent.
 function track(eventName, params = {}) {
+  if (getConsent() !== "granted") return;
   window.dataLayer = window.dataLayer || [];
   window.dataLayer.push({ event: eventName, ...params });
 }
@@ -166,6 +196,8 @@ const COMMANDS = {
   <span class="white">strengths</span>             strengths
   <span class="white">interests</span>             interests
   <span class="white">contact</span>               contact details
+  <span class="white">privacy</span>              privacy notice
+  <span class="white">cookies</span>               change analytics cookie choice
   <span class="white">clear</span>                 clear the screen
   <span class="white">help</span>                  show this message
 
@@ -221,6 +253,11 @@ Type <span class="white">help</span> to explore this CV.`);
   strengths() { COMMANDS.cat("strengths.txt"); },
   interests() { COMMANDS.cat("interests.txt"); },
   contact() { COMMANDS.cat("contact.txt"); },
+  privacy() { println(`Privacy notice: <a class="white" href="privacy.html" target="_blank" rel="noopener">privacy.html</a>`); },
+  cookies() {
+    showCookieBanner();
+    println(`Cookie settings opened. Analytics is currently <span class="white">${getConsent() === "granted" ? "on" : "off"}</span>.`);
+  },
   clear() { output.innerHTML = ""; },
   sudo() { println(`<span class="error">guest is not in the sudoers file. This incident will be reported.</span>`); }
 };
@@ -656,6 +693,34 @@ function boot() {
   ["whoami", "help"].forEach(run);
 }
 boot();
+
+/* ---------- Cookie banner ---------- */
+const cookieBannerEl = document.getElementById("cookieBanner");
+function showCookieBanner() {
+  cookieBannerEl.classList.add("visible");
+}
+function hideCookieBanner() {
+  cookieBannerEl.classList.remove("visible");
+}
+document.getElementById("cookieAccept").addEventListener("click", () => {
+  setConsent("granted");
+  hideCookieBanner();
+  loadGTM();
+});
+document.getElementById("cookieReject").addEventListener("click", () => {
+  setConsent("denied");
+  hideCookieBanner();
+  if (gtmLoaded) {
+    // Analytics was already running this page view: remove its cookies and unload it.
+    clearAnalyticsCookies();
+    location.reload();
+  }
+});
+if (getConsent() === "granted") {
+  loadGTM();
+} else if (getConsent() !== "denied") {
+  showCookieBanner();
+}
 
 /* ---------- Mobile gate: the draggable/resizable terminal isn't usable on small touchscreens ---------- */
 function isSmallScreen() {
