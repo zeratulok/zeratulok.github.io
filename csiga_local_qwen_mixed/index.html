@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,user-scalable=no">
+<title>CSIGA</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;background:#1a1a2e;font-family:'Segoe UI',Tahoma,sans-serif;color:#fff}
+
+#intro-screen,#end-screen{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:100}
+#intro-screen{background:linear-gradient(135deg,#0f0c29,#302b63,#24243e)}
+#end-screen{background:#1a1a2e;display:none}
+
+#intro-screen h1{font-size:min(8vw,64px);color:#ffcc00;text-shadow:3px 3px 0 #b8860b;margin-bottom:20px}
+#intro-screen .desc{max-width:700px;text-align:center;line-height:1.6;font-size:min(3vw,16px);margin:10px 20px;color:#ccc}
+#intro-screen .chars-info{display:flex;gap:15px;flex-wrap:wrap;justify-content:center;margin:15px 0;padding:0 20px}
+#intro-screen .char-card{background:rgba(255,255,255,.08);border-radius:10px;padding:10px 14px;width:130px;text-align:center;border:2px solid rgba(255,204,0,.3);cursor:pointer;transition:all .2s}
+#intro-screen .char-card:hover{background:rgba(255,204,0,.15);transform:translateY(-3px)}
+#intro-screen .char-card.selected{border-color:#ffcc00;background:rgba(255,204,0,.25);box-shadow:0 0 15px rgba(255,204,0,.4)}
+#intro-screen .char-card .cemoji{font-size:28px}
+#intro-screen .char-card .cname{font-weight:bold;color:#ffcc00;margin:4px 0;font-size:14px}
+#intro-screen .char-card .cgoal{font-size:11px;color:#aaa;line-height:1.3}
+
+.start-btn{margin-top:25px;padding:14px 50px;font-size:min(4vw,22px);background:linear-gradient(135deg,#ffcc00,#ff9900);border:none;border-radius:30px;cursor:pointer;font-weight:bold;color:#333;transition:transform .2s}
+.start-btn:hover{transform:scale(1.08)}
+
+#diff-screen{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;z-index:99;background:rgba(15,12,41,.95)}
+#diff-screen h2{font-size:min(5vw,36px);color:#ffcc00;margin-bottom:30px}
+.diff-btns{display:flex;gap:20px;flex-wrap:wrap;justify-content:center}
+.diff-btn{padding:18px 36px;font-size:min(3.5vw,20px);border:none;border-radius:15px;cursor:pointer;font-weight:bold;transition:transform .2s;color:#fff}
+.diff-btn:hover{transform:scale(1.05)}
+.diff-btn.beginner{background:#4caf50}.diff-btn.intermediate{background:#ff9800}.diff-btn.expert{background:#f44336}
+
+#game-screen{position:absolute;inset:0;display:none;flex-direction:column;height:100%}
+#hud-top{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:rgba(0,0,0,.75);z-index:10;height:60px;gap:8px;flex-shrink:0}
+#char-bar{display:flex;gap:6px;align-items:center;flex-wrap:nowrap;overflow-x:auto;flex:1}
+.char-avatar{width:min(12vw,70px);height:min(14vh,56px);border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;border:2px solid rgba(255,255,255,.3);transition:border-color .2s;background:#fff;color:#fff;font-size:min(2vw,11px);flex-shrink:0}
+.char-avatar .avemoji{font-size:min(4vw,26px)}
+.char-avatar.active{border-color:#ffcc00;background:rgba(255,204,0,.15)!important}
+.char-avatar.completed{border-color:#666;opacity:.5;cursor:default}.char-avatar.completed .avname{font-size:9px;color:#4caf50}
+
+#score-display{font-size:min(3.5vw,22px);color:#ffcc00;font-weight:bold;text-align:right;padding-left:10px}
+#game-canvas{flex:1;display:block;width:100%;height:100%}
+
+#mission-overlay{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:rgba(0,0,0,.85);padding:30px 50px;border-radius:20px;display:none;z-index:50;text-align:center;flex-direction:column;align-items:center}
+#mission-overlay h2{font-size:min(4vw,28px);color:#ffcc00;margin-bottom:10px}
+#mission-overlay p{font-size:min(3vw,18px);color:#aaa}
+
+.end-screen{text-align:center}
+.end-screen h1{font-size:min(6vw,48px);color:#ffcc00;margin-bottom:15px}
+.congrats{font-size:min(3.5vw,24px);color:#4caf50;margin-bottom:25px}
+#end-end-canvas{border-radius:15px;max-width:90%;max-height:60vh;background:#2d2015}
+
+#mobile-controls{display:none;position:absolute;bottom:15px;left:0;right:0;z-index:30;padding:0 15px;justify-content:space-between;pointer-events:none}
+.ctrl-group{display:flex;gap:8px;pointer-events:auto}
+.ctrl-btn{width:min(10vw,60px);height:min(10vw,60px);border-radius:50%;background:rgba(255,255,255,.2);border:2px solid rgba(255,255,255,.4);font-size:min(5vw,30px);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;user-select:none}
+.ctrl-btn:active{background:rgba(255,204,0,.4)}
+#fire-btn{display:none;position:absolute;bottom:min(12vw,70px);right:min(8vw,50px);z-index:30;width:min(12vw,70px);height:min(12vw,70px);border-radius:50%;background:rgba(244,67,54,.35);border:2px solid rgba(244,67,54,.6)}
+
+@media(max-width:768px){#mobile-controls{display:flex}#fire-btn{display:flex}}
+</style>
+</head>
+<body>
+
+<div id="intro-screen">
+<h1>🐌 CSIGA 🐌</h1>
+<p class="desc">A side-scrolling adventure featuring 6 unique characters. Each has their own level, enemies, weapon, and goal. Complete all six missions!</p>
+<div class="chars-info">
+<div class="char-card"><div class="cemoji">🏙️</div><div class="cname">Adriano</div><div class="cgoal">Buy a csiga at Szeged supermarket</div></div>
+<div class="char-card"><div class="cemoji">🌲</div><div class="cname">Pali</div><div class="cgoal">Defend his wooden house in the forest</div></div>
+<div class="char-card"><div class="cemoji">💪</div><div class="cname">Attis</div><div class="cgoal">Reach his flat safely in residential area</div></div>
+<div class="char-card"><div class="cemoji">🔧</div><div class="cname">Gyurka</div><div class="cgoal">Reach his office at the Mercedes factory</div></div>
+<div class="char-card"><div class="cemoji">🏔️</div><div class="cname">Miki</div><div class="cgoal">Reach his luxury car garage in Switzerland</div></div>
+<div class="char-card"><div class="cemoji">💻</div><div class="cname">Sanyi</div><div class="cgoal">Reach the mainframe in a data centre</div></div>
+</div>
+<button class="start-btn" id="start-btn">Start Game</button>
+</div>
+
+<div id="diff-screen">
+<h2>Select Difficulty</h2>
+<div class="diff-btns">
+<button class="diff-btn beginner" data-diff="beginner">🟢 Beginner<br><small>3 enemies</small></button>
+<button class="diff-btn intermediate" data-diff="intermediate">🟠 Intermediate<br><small>4 enemies</small></button>
+<button class="diff-btn expert" data-diff="expert">🔴 Expert<br><small>5 enemies, 2 firing</small></button>
+</div>
+</div>
+
+<div id="game-screen">
+<div id="hud-top">
+<div id="char-bar"></div>
+<div id="score-display">Score: 0</div>
+</div>
+<canvas id="game-canvas"></canvas>
+</div>
+
+<div id="mission-overlay"><h2 id="mission-title">Mission Complete!</h2><p id="mission-subtitle">Great job!</p></div>
+
+<div id="end-screen" class="end-screen">
+<h1>🎉 Congratulations! 🎉</h1>
+<p class="congrats">You completed all six missions!</p>
+<canvas id="end-end-canvas" width="800" height="450"></canvas>
+<button class="start-btn" id="restart-btn" style="margin-top:20px;font-size:min(3.5vw,18px);padding:12px 40px">Play Again</button>
+</div>
+
+<div id="mobile-controls">
+<div class="ctrl-group">
+<button class="ctrl-btn" id="btn-left">◀</button>
+<button class="ctrl-btn" id="btn-up">▲</button>
+<button class="ctrl-btn" id="btn-down">▼</button>
+<button class="ctrl-btn" id="btn-right">▶</button>
+</div>
+</div>
+
+<script src="game_engine.js"></script>
+<script src="rendering.js"></script>
+<script src="end_game.js"></script>
+</body>
+</html>

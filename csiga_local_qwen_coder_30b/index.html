@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CSIGA - The Side-Scrolling Adventure</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div id="game-container">
+        <div id="intro-screen">
+            <h1>CSIGA</h1>
+            <p>Embark on an adventure through six unique worlds, each with its own challenges and objectives. Complete all missions to unlock the ultimate ending!</p>
+            
+            <p><strong>Character 1: Adriano</strong> - Navigate through a supermarket to buy a csiga<br>
+            <strong>Character 2: Pali</strong> - Defend his wooden house from ants<br>
+            <strong>Character 3: Attis</strong> - Reach his flat while avoiding attractive distractions<br>
+            <strong>Character 4: Gyurka</strong> - Make it to his office in a Mercedes factory<br>
+            <strong>Character 5: Miki</strong> - Find his garage full of expensive cars in Switzerland<br>
+            <strong>Character 6: Sanyi</strong> - Reach the mainframe in a data center</p>
+            
+            <p>Each character has unique enemies, weapons, and objectives. Complete all missions to finish the game!</p>
+            
+            <div id="difficulty-buttons">
+                <button class="difficulty-btn" data-difficulty="beginner">Beginner</button>
+                <button class="difficulty-btn" data-difficulty="intermediate">Intermediate</button>
+                <button class="difficulty-btn" data-difficulty="expert">Expert</button>
+            </div>
+            
+            <button id="start-btn">START GAME</button>
+        </div>
+        
+        <div id="character-tabs">
+            <!-- Character tabs will be populated by JavaScript -->
+        </div>
+        
+        <canvas id="game-canvas"></canvas>
+        
+        <div id="score-display">Score: 0</div>
+        
+        <div id="mission-complete">
+            <h2>MISSION COMPLETED!</h2>
+            <p>You've finished this character's objective.</p>
+        </div>
+        
+        <div id="end-game-screen">
+            <h2>Congratulations!</h2>
+            <p>You completed the game!</p>
+            <p>All six missions have been completed.</p>
+            <button id="restart-btn">PLAY AGAIN</button>
+        </div>
+        
+        <div id="outro-screen">
+            <div id="pub-exterior">
+                <h2>Trabant Pub</h2>
+                <div id="characters-entering"></div>
+            </div>
+            <div id="pub-internal" class="hidden">
+                <h2>All Characters Together</h2>
+                <div id="characters-sitting"></div>
+                <p>Congratulations! You completed the game!</p>
+                <button id="restart-btn-outro">PLAY AGAIN</button>
+            </div>
+        </div>
+        
+        <div class="controls">
+            <div class="control-btn" id="left-btn">←</div>
+            <div class="control-btn" id="up-btn">↑</div>
+            <div class="control-btn" id="down-btn">↓</div>
+            <div class="control-btn" id="right-btn">→</div>
+            <div class="fire-btn" id="fire-btn">FIRE</div>
+        </div>
+    </div>
+
+    <script src="game.js"></script>
+</body>
+</html>
