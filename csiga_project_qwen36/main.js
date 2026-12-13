@@ -189,6 +189,8 @@ class Game {
         if (goalEl) {
             if (type === 'bonus') {
                 goalEl.textContent = `Goal: Reset Password & Book Flight`;
+            } else if (type === 'demon') {
+                goalEl.textContent = `Goal: close the demon circle`;
             } else {
                 goalEl.textContent = `Goal: ${CHARACTERS[charIdx].obj}`;
             }
