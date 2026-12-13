@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>CSIGA – Side Scrolling Adventure</title>
+<link rel="stylesheet" href="main.css">
+</head>
+<body>
+<div id="intro-screen" class="screen active">
+    <h1>CSIGA</h1>
+    <p>Explore six unique worlds, complete missions and beat the game.</p>
+    <p>Each world has its own enemies, weapons and goal.</p>
+    <button id="start-btn">Start Game</button>
+</div>
+
+<div id="difficulty-screen" class="screen">
+    <h2>Select Difficulty</h2>
+    <button class="difficulty-btn" data-difficulty="beginner">Beginner</button>
+    <button class="difficulty-btn" data-difficulty="intermediate">Intermediate</button>
+    <button class="difficulty-btn" data-difficulty="expert">Expert</button>
+</div>
+
+<div id="game-container" class="screen">
+    <div id="character-tabs"></div>
+    <canvas id="game-canvas"></canvas>
+    <div id="score-display"></div>
+    <div id="mission-completed"></div>
+</div>
+
+<div id="end-screen" class="screen">
+    <h1>Congratulations! You completed the game!</h1>
+    <button id="restart-btn">Restart</button>
+</div>
+
+<script src="common.js"></script>
+<script src="gameengine.js"></script>
+<script src="scenes.js"></script>
+<script src="main.js"></script>
+</body>
+</html>

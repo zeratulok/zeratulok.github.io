@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>CSIGA</title>
+    <link rel="stylesheet" href="main.css">
+</head>
+<body>
+    <div id="game-container">
+        <canvas id="game-canvas"></canvas>
+        
+        <!-- UI Overlays -->
+        <div id="ui-layer">
+            <div id="score-display">Score: 0</div>
+            <div id="game-hints"></div>
+            
+            <!-- Intro Screen -->
+            <div id="intro-screen" class="screen active">
+                <h1>🐌 CSIGA 🐌</h1>
+                <p>A side-scrolling adventure featuring 6 unique characters.</p>
+                <p>Each has distinct enemies, weapons, and objectives.</p>
+                <p>Complete all six missions to win!</p>
+                <button id="start-btn">Start Game</button>
+                <div id="intro-prompt" class="hidden">⬆️ Click here!</div>
+            </div>
+
+            <!-- Difficulty Selection -->
+            <div id="difficulty-screen" class="screen">
+                <h2>Select Difficulty</h2>
+                <button data-diff="beginner">Beginner</button>
+                <button data-diff="intermediate">Intermediate</button>
+                <button data-diff="expert">Expert</button>
+            </div>
+
+            <!-- Stage Selection -->
+            <div id="stage-select-screen" class="screen hidden">
+                <h2>Select Stage</h2>
+                <div id="stage-grid"></div>
+                <button id="back-stage-btn">Back</button>
+            </div>
+
+            <!-- Bonus Stage UI -->
+            <div id="bonus-timer" class="hidden">Time: 30s</div>
+            <div id="bonus-success-msg" class="hidden bonus-msg success">✅ Successfully reset password & booked flight! <button class="close-bonus-btn" onclick="game.closeBonusMsg()">OK</button></div>
+            <div id="bonus-fail-msg" class="hidden bonus-msg fail">❌ Failed to reset password. Flight missed! <button class="close-bonus-btn" onclick="game.closeBonusMsg()">Try Again</button></div>
+
+            <!-- Character Selection -->
+            <div id="character-select" class="screen">
+                <h2>Select Character</h2>
+                <div id="char-grid"></div>
+            </div>
+
+            <!-- Game Character Switcher Bar -->
+            <div id="game-char-bar" class="hidden"></div>
+            <div id="level-goal"></div>
+
+            <!-- Mission Complete Notification -->
+            <div id="mission-complete" class="screen">
+                <h2>Mission Completed!</h2>
+                <p>You reached the target.</p>
+                <button id="continue-btn">Continue</button>
+            </div>
+
+            <!-- End Game Sequence -->
+            <div id="end-game-screen" class="screen">
+                <canvas id="end-canvas"></canvas>
+                <div id="end-overlay" class="hidden">
+                    <h2>Congratulations!</h2>
+                    <p>You completed the game!</p>
+                    <button id="restart-btn">Restart</button>
+                </div>
+            </div>
+
+            <!-- Mobile Controls -->
+            <div id="mobile-controls" class="hidden">
+                <div id="dpad">
+                    <button data-dir="left">←</button>
+                    <button data-dir="up">↑</button>
+                    <button data-dir="down">↓</button>
+                    <button data-dir="right">→</button>
+                </div>
+                <button id="fire-btn">Fire</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="gameengine.js"></script>
+    <script src="scenes.js"></script>
+    <script src="main.js"></script>
+</body>
+</html>

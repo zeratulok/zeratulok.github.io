@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CSIGA - The Game</title>
+    <link rel="stylesheet" href="main.css">
+</head>
+<body>
+    <div id="game-container">
+        <!-- Intro Screen -->
+        <div id="intro-screen" class="screen active">
+            <h1>CSIGA</h1>
+            <div class="description">
+                <p>Welcome to CSIGA, a side-scrolling adventure game featuring 6 unique characters, each with their own mission.</p>
+                <p><strong>Characters:</strong></p>
+                <ul>
+                    <li><strong>Adriano</strong> in Szeged - Buy a csiga at the supermarket</li>
+                    <li><strong>Pali</strong> in the Forest - Defend his wooden house</li>
+                    <li><strong>Attis</strong> in the Residential area - Reach his flat</li>
+                    <li><strong>Gyurka</strong> at the Mercedes factory - Reach his office</li>
+                    <li><strong>Miki</strong> in Switzerland - Reach his luxury garage</li>
+                    <li><strong>Sanyi</strong> in the Server room - Reach the mainframe</li>
+                </ul>
+                <p>Each character has unique enemies, weapons, and objectives. Complete all six missions to win!</p>
+            </div>
+            <button id="start-btn">Start Game</button>
+        </div>
+
+        <!-- Difficulty Selection -->
+        <div id="difficulty-screen" class="screen">
+            <h2>Select Difficulty</h2>
+            <div class="difficulty-options">
+                <button class="difficulty-btn" data-difficulty="beginner">Beginner</button>
+                <button class="difficulty-btn" data-difficulty="intermediate">Intermediate</button>
+                <button class="difficulty-btn" data-difficulty="expert">Expert</button>
+            </div>
+            <button id="back-to-intro">Back</button>
+        </div>
+
+        <!-- Game Screen -->
+        <div id="game-screen" class="screen">
+            <div id="character-tabs">
+                <!-- Character tabs will be generated here -->
+            </div>
+            
+            <div id="game-canvas-container">
+                <canvas id="game-canvas" width="800" height="600"></canvas>
+            </div>
+            
+            <div id="ui-layer">
+                <div id="score-display">Score: 0</div>
+                <div id="controls">
+                    <div id="mobile-controls" class="hidden">
+                        <div class="control-group">
+                            <button class="control-btn" id="btn-up">↑</button>
+                            <button class="control-btn" id="btn-down">↓</button>
+                        </div>
+                        <div class="control-group">
+                            <button class="control-btn" id="btn-left">←</button>
+                            <button class="control-btn" id="btn-right">→</button>
+                        </div>
+                        <button class="control-btn" id="btn-fire">🔫</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Mission Completed Screen -->
+        <div id="mission-screen" class="screen">
+            <h2>Mission Completed!</h2>
+            <p id="mission-message">Congratulations!</p>
+            <button id="continue-btn">Continue</button>
+        </div>
+
+        <!-- End Game Screen -->
+        <div id="end-screen" class="screen">
+            <h1>Game Complete!</h1>
+            <div id="trabant-scene">
+                <canvas id="trabant-canvas" width="800" height="600"></canvas>
+            </div>
+            <p>Congratulations! You completed the game!</p>
+            <button id="restart-btn">Play Again</button>
+        </div>
+    </div>
+
+    <script src="common.js"></script>
+    <script src="gameengine.js"></script>
+    <script src="scenes.js"></script>
+    <script src="index.js"></script>
+</body>
+</html>
