@@ -189,6 +189,8 @@ class Game {
         if (goalEl) {
             if (type === 'bonus') {
                 goalEl.textContent = `Goal: Reset Password & Book Flight`;
+            } else if (type === 'honda') {
+                goalEl.textContent = `Goal: Buy our dream Honda Jazz!`;
             } else if (type === 'demon') {
                 goalEl.textContent = `Goal: close the demon circle`;
             } else {
@@ -202,6 +204,9 @@ class Game {
         
         if (type === 'bonus') {
             this.engine.currentScene = new BonusScene(this.engine, charIdx, this.difficulty);
+            this.ui.bonusTimer.classList.remove('hidden');
+        } else if (type === 'honda') {
+            this.engine.currentScene = new HondaBonusScene(this.engine, charIdx, this.difficulty);
             this.ui.bonusTimer.classList.remove('hidden');
         } else if (type === 'demon') {
             this.engine.currentScene = new DemonBonusScene(this.engine, charIdx, this.difficulty);
@@ -226,8 +231,8 @@ class Game {
             btn.className = 'stage-btn';
             
             let stageName = stage.name;
-            // Add replay emoji if specific bonus/demon mission is completed
-            if ((stage.type === 'bonus' || stage.type === 'demon') && this.completedStages.has(`${CHARACTERS[charIdx].id}-${stage.name}`)) {
+            // Add replay emoji for any completed bonus-style mission
+            if (stage.type !== 'main' && this.completedStages.has(`${CHARACTERS[charIdx].id}-${stage.name}`)) {
                 stageName += ' 🔄';
             }
             btn.textContent = stageName;

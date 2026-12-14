@@ -1,5 +1,5 @@
 const CHARACTERS = [
-    { id: 'adriano', name: 'Adriano', location: 'Szeged', obj: 'Buy a csiga', weapon: 'Snails', target: 'Csiga', color: '#e67e22', emoji: '🧑🏻‍🍳', goalEmoji: '🐌', bg: '🏙️', enemyEmoji: '🛒', stages: [{ name: 'Main Mission', type: 'main' }, { name: 'Wizzair Login', type: 'bonus' }, { name: 'Demon Sacrifice', type: 'demon' }] },
+    { id: 'adriano', name: 'Adriano', location: 'Szeged', obj: 'Buy a csiga', weapon: 'Snails', target: 'Csiga', color: '#e67e22', emoji: '🧑🏻‍🍳', goalEmoji: '🐌', bg: '🏙️', enemyEmoji: '🛒', stages: [{ name: 'Main Mission', type: 'main' }, { name: 'Wizzair Login', type: 'bonus' }, { name: 'Demon Sacrifice', type: 'demon' }, { name: 'Honda Jazz', type: 'honda' }] },
     { id: 'pali', name: 'Pali', location: 'Forest', obj: 'Defend house', weapon: 'Spray', target: 'Wooden House', color: '#27ae60', emoji: '🧔🏻', goalEmoji: '🏠', bg: '🌲', enemyEmoji: '🐜', stages: [{ name: 'Main Mission', type: 'main' }] },
     { id: 'attis', name: 'Attis', location: 'Residential', obj: 'Reach flat', weapon: 'Clothing', target: 'Flat Door', color: '#8e44ad', emoji: '🧔🏽', goalEmoji: '🚪', bg: '🏘️', enemyEmoji: '👙', stages: [{ name: 'Main Mission', type: 'main' }] },
     { id: 'gyurka', name: 'Gyurka', location: 'Mercedes Factory', obj: 'Reach office', weapon: 'Wrenches', target: 'Office', color: '#2c3e50', emoji: '👨🏻‍🔧', goalEmoji: '💼', bg: '🏭', enemyEmoji: '👷', stages: [{ name: 'Main Mission', type: 'main' }] },
@@ -851,6 +851,278 @@ class DemonBonusScene extends BonusScene {
         }
         for (let p of this.projectiles) p.draw(ctx, this.engine.camera);
         this.player.draw(ctx, this.engine.camera);
+    }
+}
+
+
+class HondaBonusScene extends BonusScene {
+    constructor(engine, charIdx, difficulty) {
+        super(engine, charIdx, difficulty);
+        this.stageName = "Honda Jazz";
+        this.successMsg = "✅ You bought your dream Honda Jazz 1.4 Executive! Now it's time to party like it's 2008!";
+        this.failMsg = "❌ Failed to buy the Honda Jazz. The Fiat Bravo is sad... and so are you.";
+        
+        // Funny hints about switching to the Honda
+        this.hints = [
+            "The Honda Jazz is only 18 years old too, but it's a classic!",
+            "Time to say goodbye to that old Fiat Bravo...",
+            "1.4 Executive trim — the sweet spot of reliability and style!",
+            "Your Fiat Bravo served you well... until it didn't.",
+            "Honda Jazz: because your Fiat needs early retirement!",
+            "Switching to Honda: even 18-year-olds can be cool!",
+            "Don't worry, the Honda has more trunk space than your excuses.",
+            "The Honda Jazz doesn't need a tow truck. Unlike certain cars...",
+            "Executive trim means leather seats! Your Fiat never had that.",
+            "Your Fiat Bravo is about to become a very expensive lawn ornament.",
+            "Honda Jazz 1.4: sips fuel like it was trained for it.",
+            "That Fiat's exhaust has more holes than your savings plan.",
+            "The Honda still starts on the first try. Unlike your Fiat.",
+            "18 years old and running better than your Fiat ever did!",
+            "Time to upgrade from 'it runs' to 'it runs well!'"
+        ];
+        
+        // Timer inherits from BonusScene: 30s beginner, 25s intermediate, 15s expert
+        
+        // Fiat Bravo config — left side, background, distance
+        this.fiatX = -300;
+        this.fiatY = 200;
+        this.fiatText = "Fiat Bravo you served me well but it's time to move on";
+    }
+
+    initBonusLevel() {
+        // Load Honda Jazz image
+        this.hondaImage = null;
+        this.hondaImageLoaded = false;
+        const img = new Image();
+        // Note: crossOrigin removed to avoid CORS issues with local files
+        img.onload = () => {
+            console.log('✅ Honda Jazz image loaded successfully:', img.width, 'x', img.height);
+            this.hondaImage = img;
+            this.hondaImageLoaded = true;
+            // Add a visible debug message on canvas if it loads
+            const msg = document.createElement('div');
+            msg.style.position = 'absolute';
+            msg.style.top = '10px';
+            msg.style.right = '10px';
+            msg.style.color = 'green';
+            msg.style.fontSize = '20px';
+            msg.style.fontWeight = 'bold';
+            msg.style.zIndex = '9999';
+            msg.textContent = '✅ Image Loaded!';
+            document.body.appendChild(msg);
+        };
+        img.onerror = (err) => {
+            console.error('❌ Honda Jazz image failed to load. Check path or CORS:', err);
+            this.hondaImageLoaded = false;
+            // Add a visible debug message on canvas if it fails
+            const msg = document.createElement('div');
+            msg.style.position = 'absolute';
+            msg.style.top = '10px';
+            msg.style.left = '10px';
+            msg.style.color = 'red';
+            msg.style.fontSize = '20px';
+            msg.style.fontWeight = 'bold';
+            msg.style.zIndex = '9999';
+            msg.textContent = '❌ Image Failed to Load!';
+            document.body.appendChild(msg);
+        };
+        img.src = './images/honda-jazz.jpg';
+
+        // Override target to Honda Jazz car
+        this.target = new Target(1800, 450, { goalEmoji: '🚗', target: 'Honda Jazz 1.4 Executive' });
+        // Update hitbox size to match the car image (roughly 200x150) so collision works correctly
+        this.target.w = 200;
+        this.target.h = 150;
+        
+        // Generate card dealer and cyclist enemies
+        this.enemies = [];
+        const enemyEmojis = ['🃏', '🚴']; // card dealers and cyclists
+        for(let i = 0; i < 8; i++) {
+            const enemy = new Enemy(400 + i * 250, 350 + Math.random() * 100, 'honda');
+            enemy.enemyEmoji = enemyEmojis[i % 2];
+            enemy.hp = 2;
+            this.enemies.push(enemy);
+        }
+
+        // Background road/ground elements for car theme
+        this.bgRoadMarkers = [];
+        for(let i = 0; i < 20; i++) {
+            this.bgRoadMarkers.push({
+                x: i * 300,
+                y: 580,
+                emoji: ['🛣️', '🏁', '⛽'][i % 3],
+                scale: 0.6 + Math.random() * 0.3
+            });
+        }
+    }
+
+    update(dt) {
+        // Handle failed state
+        if (this.failed) {
+            this.fadeAlpha = Math.min(1, this.fadeAlpha + dt * 0.8);
+            
+            // Fiat drives away slowly when failed
+            this.fiatX += 150 * dt;
+            
+            if (!this.failMsgShown && this.fadeAlpha >= 1) {
+                this.failMsgShown = true;
+                const msgEl = document.getElementById('bonus-fail-msg');
+                if (msgEl) {
+                    msgEl.classList.remove('hidden');
+                    msgEl.textContent = this.failMsg || "❌ Failed to buy the Honda Jazz!";
+                    setTimeout(() => {
+                        if (msgEl) msgEl.classList.add('hidden');
+                        game.closeBonusMsg();
+                    }, 3000);
+                }
+            }
+            this.engine.updateCamera(this.player, this.levelWidth, this.levelHeight);
+            return;
+        }
+
+        // Stop updates on success or mission trigger
+        if (this.missionTriggered || this.succeeded) return;
+
+        // Run normal game updates (hints, player, enemies, projectiles)
+        super.update(dt);
+
+        this.timer -= dt;
+        
+        // Update timer display
+        const timerEl = document.getElementById('bonus-timer');
+        if (timerEl) {
+            timerEl.textContent = `Time: ${Math.max(0, Math.ceil(this.timer))}s`;
+            timerEl.style.color = this.timer < 10 ? '#ef4444' : '#fff';
+        }
+
+        if (this.timer <= 0) {
+            this.failed = true;
+            return;
+        }
+        
+        // Check success condition
+        if (this.engine.checkCollision(this.player, this.target)) {
+            this.succeeded = true;
+            const msgEl = document.getElementById('bonus-success-msg');
+            if (msgEl) {
+                msgEl.classList.remove('hidden');
+                msgEl.textContent = this.successMsg || "✅ You bought your dream Honda Jazz!";
+            }
+            setTimeout(() => {
+                if (msgEl) msgEl.classList.add('hidden');
+                game.missionComplete(true, this.successMsg, this.stageName);
+            }, 3000);
+        }
+
+        this.engine.updateCamera(this.player, this.levelWidth, this.levelHeight);
+    }
+
+    draw(ctx) {
+        // Urban Szeged background — city street with buildings
+        const grad = ctx.createLinearGradient(0, 0, 0, this.engine.height);
+        grad.addColorStop(0, '#87CEEB');
+        grad.addColorStop(0.6, '#b0c4de');
+        grad.addColorStop(1, '#8B7355');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, this.engine.width, this.engine.height);
+
+        // Buildings in the background (parallax)
+        const camX = this.engine.camera.x;
+        ctx.font = '70px sans-serif';
+        ctx.textAlign = 'center';
+        for(let i = 0; i < 6; i++) {
+            let bx = 200 + i * 500 - (camX * 0.3) % 500;
+            ctx.globalAlpha = 0.4;
+            ctx.fillText('🏢', bx, 300);
+        }
+        for(let i = 0; i < 6; i++) {
+            let bx = 100 + i * 500 - (camX * 0.2) % 500;
+            ctx.globalAlpha = 0.3;
+            ctx.fillText('🏪', bx, 400);
+        }
+        ctx.globalAlpha = 1.0;
+
+        // Road surface
+        ctx.fillStyle = '#555';
+        ctx.fillRect(0, 600, this.engine.width, this.engine.height - 600);
+        
+        // Road markings (dashed line)
+        ctx.fillStyle = '#fff';
+        for(let i = 0; i < 30; i++) {
+            let mx = i * 200 - (camX * 0.8) % 200;
+            if (mx > -50 && mx < this.engine.width + 50) {
+                ctx.fillRect(mx, 640, 80, 6);
+            }
+        }
+
+        // Fiat Bravo on the left side — background, in the distance
+        const fiatScreenX = this.fiatX - (camX * 0.15); // slow parallax
+        if (!this.failed || this.fadeAlpha < 1) {
+            const fiatAlpha = this.failed ? Math.max(0, 1 - this.fadeAlpha) : 0.6;
+            ctx.globalAlpha = fiatAlpha;
+            
+            // Text above the Fiat Bravo
+            ctx.font = 'bold 18px sans-serif';
+            ctx.fillStyle = '#333';
+            ctx.textAlign = 'center';
+            ctx.fillText(this.fiatText, fiatScreenX + 40, this.fiatY - 50);
+            
+            // Draw the Fiat Bravo car (left side facing right)
+            ctx.font = '120px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('🚙', fiatScreenX + 40, this.fiatY + 30);
+            
+            ctx.globalAlpha = 1.0;
+        }
+
+        // Road marker emojis scrolling by
+        ctx.font = '40px sans-serif';
+        for (let m of this.bgRoadMarkers) {
+            let mx = m.x - (camX * 0.7) % 300;
+            if (mx > -50 && mx < this.engine.width + 50) {
+                ctx.globalAlpha = 0.5;
+                ctx.fillText(m.emoji, mx, m.y);
+            }
+        }
+        ctx.globalAlpha = 1.0;
+
+        // Draw game entities (skip target emoji if image is loaded)
+        if (!this.hondaImageLoaded) {
+            this.target.draw(ctx, this.engine.camera);
+        }
+        
+        for (let e of this.enemies) e.draw(ctx, this.engine.camera);
+        for (let p of this.projectiles) p.draw(ctx, this.engine.camera);
+        this.player.draw(ctx, this.engine.camera);
+
+        // Draw Honda Jazz car image at target position if loaded (ON TOP)
+        if (this.hondaImageLoaded && this.hondaImage) {
+            const tCamX = this.engine.camera.x;
+            const tCamY = this.engine.camera.y;
+            const screenX = this.target.x - tCamX;
+            const screenY = this.target.y - tCamY;
+            
+            // Scale to fit nicely — roughly 200px wide
+            const scale = 200 / this.hondaImage.width;
+            let drawW = this.hondaImage.width * scale;
+            let drawH = this.hondaImage.height * scale;
+            
+            // Pulsation effect (similar to the emoji)
+            const pulse = Math.sin(Date.now() / 400) * 0.05 + 1; // +/- 5%
+            drawW *= pulse;
+            drawH *= pulse;
+
+            ctx.drawImage(this.hondaImage, screenX - drawW/2, screenY - drawH/2, drawW, drawH);
+        }
+
+        // Apply grayscale overlay on fail
+        if (this.failed && this.fadeAlpha > 0) {
+            ctx.fillStyle = `rgba(100, 100, 100, ${this.fadeAlpha * 0.6})`;
+            ctx.fillRect(0, 0, this.engine.width, this.engine.height);
+        }
+
+        // Update camera as usual
+        this.engine.updateCamera(this.player, this.levelWidth, this.levelHeight);
     }
 }
 
