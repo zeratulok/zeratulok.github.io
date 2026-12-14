@@ -896,35 +896,12 @@ class HondaBonusScene extends BonusScene {
         const img = new Image();
         // Note: crossOrigin removed to avoid CORS issues with local files
         img.onload = () => {
-            console.log('✅ Honda Jazz image loaded successfully:', img.width, 'x', img.height);
             this.hondaImage = img;
             this.hondaImageLoaded = true;
-            // Add a visible debug message on canvas if it loads
-            const msg = document.createElement('div');
-            msg.style.position = 'absolute';
-            msg.style.top = '10px';
-            msg.style.right = '10px';
-            msg.style.color = 'green';
-            msg.style.fontSize = '20px';
-            msg.style.fontWeight = 'bold';
-            msg.style.zIndex = '9999';
-            msg.textContent = '✅ Image Loaded!';
-            document.body.appendChild(msg);
         };
         img.onerror = (err) => {
-            console.error('❌ Honda Jazz image failed to load. Check path or CORS:', err);
+            console.warn('⚠️ Honda Jazz image failed to load. Falling back to emoji.', err);
             this.hondaImageLoaded = false;
-            // Add a visible debug message on canvas if it fails
-            const msg = document.createElement('div');
-            msg.style.position = 'absolute';
-            msg.style.top = '10px';
-            msg.style.left = '10px';
-            msg.style.color = 'red';
-            msg.style.fontSize = '20px';
-            msg.style.fontWeight = 'bold';
-            msg.style.zIndex = '9999';
-            msg.textContent = '❌ Image Failed to Load!';
-            document.body.appendChild(msg);
         };
         img.src = './images/honda-jazz.jpg';
 

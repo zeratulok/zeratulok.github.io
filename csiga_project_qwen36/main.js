@@ -110,11 +110,14 @@ class Game {
             btn.className = 'char-btn';
             btn.innerHTML = `<span class="char-name">${c.name}</span>`;
             
+            const hasBonus = this.completedBonus.has(c.id);
             if (this.completedMissions.has(c.id)) {
                 btn.classList.add('completed');
                 btn.innerHTML += '<br>Mission Completed';
                 btn.disabled = true;
             } else {
+                const bonusIcon = hasBonus ? ' 🔄' : '';
+                btn.innerHTML = `<span class="char-name">${c.name}</span>${bonusIcon}`;
                 const charStages = CHARACTERS[i].stages || [];
                 if (charStages.length > 1) {
                     btn.onclick = () => this.showStageSelect(i);
@@ -168,7 +171,8 @@ class Game {
                     btn.onclick = () => this.startLevel(i);
                 }
             }
-            btn.innerHTML = `${c.emoji}<span>${c.name}</span>`;
+            const bonusIcon = this.completedBonus.has(c.id) ? ' 🔄' : '';
+            btn.innerHTML = `${c.emoji}<span>${c.name}</span>${bonusIcon}`;
             bar.appendChild(btn);
         });
         bar.classList.remove('hidden');
@@ -281,16 +285,8 @@ class Game {
                 this.completedStages.add(`${charId}-${stageName}`);
             }
         } else {
+            // Main mission completed: disable character immediately per requirements
             this.completedMainMission.add(charId);
-        }
-
-        // Mark as fully completed only when main is done, or both for bonus chars
-        const hasBonusStage = (charData.stages || []).some(s => s.type === 'bonus');
-        const isFullyComplete = !hasBonusStage 
-            ? true 
-            : (this.completedMainMission.has(charId) && this.completedBonus.has(charId));
-
-        if (isFullyComplete) {
             this.completedMissions.add(charId);
         }
 
