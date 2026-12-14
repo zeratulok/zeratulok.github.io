@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0b1020">
+  <title>CSIGA</title>
+  <link rel="stylesheet" href="main.css">
+</head>
+<body>
+  <div id="app">
+    <header id="hud">
+      <nav id="character-tabs" aria-label="Character selection"></nav>
+      <div id="score-box" aria-live="polite">
+        <span class="score-label">SCORE</span>
+        <span id="score-value">0</span>
+      </div>
+    </header>
+
+    <main id="stage">
+      <canvas id="game" width="960" height="540" aria-label="CSIGA game canvas"></canvas>
+
+      <div id="objective-banner">
+        <span id="objective-character"></span>
+        <span id="objective-text"></span>
+      </div>
+
+      <div id="touch-controls" aria-hidden="true">
+        <div class="touch-pad">
+          <button class="touch-btn" data-control="up" aria-label="Move up">&#9650;</button>
+          <button class="touch-btn" data-control="left" aria-label="Move left">&#9664;</button>
+          <button class="touch-btn" data-control="down" aria-label="Move down">&#9660;</button>
+          <button class="touch-btn" data-control="right" aria-label="Move right">&#9654;</button>
+        </div>
+        <button class="touch-btn touch-fire" data-control="fire" aria-label="Fire">FIRE</button>
+      </div>
+    </main>
+  </div>
+
+  <div id="toast" class="hidden" role="status"></div>
+
+  <section id="intro-screen" class="overlay">
+    <div class="panel">
+      <h1>CSIGA</h1>
+      <p class="lead">Six friends. Six cities. Six impossible errands.</p>
+      <p>
+        Each of the six playable characters has their own level, their own theme, their own
+        enemies, their own projectile weapon and their own target destination.
+      </p>
+      <ul id="intro-characters"></ul>
+      <p class="hint">
+        A mission is finished only when the character physically touches the target.
+        Complete all six missions to finish the game.
+      </p>
+      <button id="start-game" class="primary">Start Game</button>
+    </div>
+  </section>
+
+  <section id="difficulty-screen" class="overlay hidden">
+    <div class="panel">
+      <h2>Choose difficulty</h2>
+      <div class="difficulty-options">
+        <button class="primary" data-difficulty="beginner">Beginner<span>3 enemies &middot; slow shots</span></button>
+        <button class="primary" data-difficulty="intermediate">Intermediate<span>4 enemies &middot; faster shots</span></button>
+        <button class="primary" data-difficulty="expert">Expert<span>5 enemies &middot; fastest shots</span></button>
+      </div>
+    </div>
+  </section>
+
+  <section id="endgame-screen" class="overlay hidden">
+    <div class="panel end-panel">
+      <h2>Congratulations! You completed the game!</h2>
+      <p>All six missions are done. The Trabant pub is open.</p>
+      <button id="restart-game" class="primary">Restart</button>
+    </div>
+  </section>
+
+  <script src="gameengine.js"></script>
+  <script src="scenes.js"></script>
+  <script src="main.js"></script>
+</body>
+</html>
