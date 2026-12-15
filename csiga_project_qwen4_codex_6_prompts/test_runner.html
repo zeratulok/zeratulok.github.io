@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>CSIGA - Test Runner</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="game-container">
+  <canvas id="gameCanvas"></canvas>
+  <div id="intro-screen" class="screen active">
+    <div class="intro-content"><h1 class="game-title">CSIGA</h1><button id="start-btn" class="btn-primary">Start Game</button></div>
+  </div>
+  <div id="difficulty-screen" class="screen">
+    <div class="difficulty-content">
+      <button class="btn-difficulty" data-diff="beginner">Beginner</button>
+      <button class="btn-difficulty" data-diff="intermediate">Intermediate</button>
+      <button class="btn-difficulty" data-diff="expert">Expert</button>
+    </div>
+  </div>
+  <div id="game-hud" class="hidden">
+    <div id="character-bar"></div>
+    <div id="score-display"><span id="score-label">Score: </span><span id="score-value">0</span></div>
+    <div id="mission-notification" class="hidden">Mission Completed!</div>
+  </div>
+  <div id="touch-controls" class="hidden">
+    <div id="touch-dpad">
+      <div class="touch-dpad-row">
+        <button class="touch-btn" id="btn-up">▲</button>
+      </div>
+      <div class="touch-dpad-row">
+        <button class="touch-btn" id="btn-left">◀</button>
+        <button class="touch-btn" id="btn-right">▶</button>
+      </div>
+      <div class="touch-dpad-row">
+        <button class="touch-btn" id="btn-down">▼</button>
+      </div>
+    </div>
+    <button class="touch-btn" id="btn-fire">🔥</button>
+  </div>
+  <div id="hint-bar"></div>
+  <div id="endgame-screen" class="screen">
+    <button id="restart-btn" class="btn-primary hidden">Restart</button>
+  </div>
+</div>
+<script src="game.js"></script>
+<script>
+(function () {
+  const params = new URLSearchParams(location.search);
+  if (params.get('end') === '1') { startEndGame(); return; }
+  startGame();
+  selectDifficulty(params.get('diff') || 'beginner');
+  const char = parseInt(params.get('char') || '0', 10);
+  if (!isNaN(char) && char >= 0 && char < 6) switchCharacter(char);
+  const st = charGameStates[char];
+  const px = parseFloat(params.get('x') || '0');
+  if (px > 0) {
+    st.player.x = px;
+    st.camera.x = Math.max(0, Math.min(px - W * 0.35, LEVELS[char].width - W));
+  }
+  if (params.get('gyorgyi') === '1' && char === 2) {
+    st.gyorgyi.active = true;
+    st.gyorgyi.timer = 60000;
+    st.gyorgyi.x = st.player.x - 180;
+    st.gyorgyi.y = groundY() - 52;
+  }
+  if (params.get('freeze') === '1') st.noEnemyFireTimer = 999999;
+  const py = parseFloat(params.get('py') || '');
+  if (!isNaN(py)) {
+    const lo = groundY() - st.player.h, hi = H - 12 - st.player.h;
+    st.player.y = Math.max(lo, Math.min(hi, lo + py));
+  }
+})();
+</script>
+</body>
+</html>
