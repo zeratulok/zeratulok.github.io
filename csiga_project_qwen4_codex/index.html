@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>CSIGA - The Game</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="game-container">
+  <canvas id="gameCanvas"></canvas>
+
+  <!-- Intro Screen -->
+  <div id="intro-screen" class="screen active">
+    <div class="intro-content">
+      <h1 class="game-title">CSIGA</h1>
+      <p class="game-subtitle">The Game</p>
+      <div class="intro-description">
+        <p>Six friends. Six missions. One goal — complete them all and meet at the <strong>Trabant Pub</strong>!</p>
+        <p>Each character has a unique location, enemies, weapon, and target to reach. Switch between them freely until each mission is done.</p>
+        <p class="roster-label">The six playable characters &amp; their missions</p>
+        <div class="character-preview-grid">
+          <div class="char-preview"><span class="char-icon">🏙️</span><span class="char-text"><span class="char-name">Adriano</span><span class="char-desc">Buy a csiga in Szeged</span></span></div>
+          <div class="char-preview"><span class="char-icon">🌲</span><span class="char-text"><span class="char-name">Pali</span><span class="char-desc">Defend his forest house</span></span></div>
+          <div class="char-preview"><span class="char-icon">🏠</span><span class="char-text"><span class="char-name">Attis</span><span class="char-desc">Reach his flat safely</span></span></div>
+          <div class="char-preview"><span class="char-icon">🏭</span><span class="char-text"><span class="char-name">Gyurka</span><span class="char-desc">Reach his office at the factory</span></span></div>
+          <div class="char-preview"><span class="char-icon">🏔️</span><span class="char-text"><span class="char-name">Miki</span><span class="char-desc">Reach his luxury garage</span></span></div>
+          <div class="char-preview"><span class="char-icon">💻</span><span class="char-text"><span class="char-name">Sanyi</span><span class="char-desc">Reach the mainframe</span></span></div>
+        </div>
+      </div>
+      <p class="credits">Goal images: OpenClipart (public domain) · Cartoon snail: Laboratoires Servier (CC BY-SA 3.0)</p>
+      <button id="start-btn" class="btn-primary">Start Game</button>
+    </div>
+  </div>
+
+  <!-- Difficulty Selection -->
+  <div id="difficulty-screen" class="screen">
+    <div class="difficulty-content">
+      <h2>Select Difficulty</h2>
+      <div class="difficulty-options">
+        <button class="btn-difficulty" data-diff="beginner">
+          <canvas class="diff-preview" width="240" height="84"></canvas>
+          <span class="diff-info">
+            <span class="diff-name">Beginner</span>
+            <span class="diff-desc"><b>3</b> enemies · slow projectiles · max <b>1</b> firing at once</span>
+            <span class="diff-speed">Projectile speed <span class="speed-track"><span class="speed-fill" style="width:43%"></span></span></span>
+            <span class="diff-speed">Movement speed <span class="speed-track"><span class="speed-fill" style="width:62%"></span></span></span>
+          </span>
+        </button>
+        <button class="btn-difficulty" data-diff="intermediate">
+          <canvas class="diff-preview" width="240" height="84"></canvas>
+          <span class="diff-info">
+            <span class="diff-name">Intermediate</span>
+            <span class="diff-desc"><b>4</b> enemies · faster projectiles · max <b>2</b> firing at once</span>
+            <span class="diff-speed">Projectile speed <span class="speed-track"><span class="speed-fill" style="width:71%"></span></span></span>
+            <span class="diff-speed">Movement speed <span class="speed-track"><span class="speed-fill" style="width:81%"></span></span></span>
+          </span>
+        </button>
+        <button class="btn-difficulty" data-diff="expert">
+          <canvas class="diff-preview" width="240" height="84"></canvas>
+          <span class="diff-info">
+            <span class="diff-name">Expert</span>
+            <span class="diff-desc"><b>5</b> enemies · fastest projectiles · max <b>3</b> firing at once</span>
+            <span class="diff-speed">Projectile speed <span class="speed-track"><span class="speed-fill" style="width:100%"></span></span></span>
+            <span class="diff-speed">Movement speed <span class="speed-track"><span class="speed-fill" style="width:100%"></span></span></span>
+          </span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game HUD -->
+  <div id="game-hud" class="hidden">
+    <div id="character-bar"></div>
+    <div id="score-display">
+      <span id="score-label">Score: </span><span id="score-value">0</span>
+    </div>
+    <div id="mission-notification" class="hidden">Mission Completed!</div>
+  </div>
+
+  <!-- Touch Controls -->
+  <div id="touch-controls" class="hidden">
+    <div id="touch-dpad">
+      <div class="touch-dpad-row">
+        <button class="touch-btn" id="btn-up">▲</button>
+      </div>
+      <div class="touch-dpad-row">
+        <button class="touch-btn" id="btn-left">◀</button>
+        <button class="touch-btn" id="btn-right">▶</button>
+      </div>
+      <div class="touch-dpad-row">
+        <button class="touch-btn" id="btn-down">▼</button>
+      </div>
+    </div>
+    <button class="touch-btn" id="btn-fire">🔥</button>
+  </div>
+
+  <!-- Rotating gameplay hints -->
+  <div id="hint-bar"></div>
+
+  <!-- End Game Sequence (rendered on the canvas with the real game characters) -->
+  <div id="endgame-screen" class="screen">
+    <button id="restart-btn" class="btn-primary hidden">Restart Game</button>
+  </div>
+</div>
+<script src="game.js"></script>
+</body>
+</html>
