@@ -10,11 +10,24 @@
 <div id="game-container">
   <canvas id="gameCanvas"></canvas>
 
+  <!-- Loading Screen -->
+  <div id="loading-screen" class="screen active">
+    <div class="loading-content">
+      <h1 class="game-title">CSIGA</h1>
+      <p class="game-subtitle">The Game</p>
+      <p id="loading-status" class="loading-status">Loading sounds &amp; music&hellip;</p>
+      <div id="loading-bar"><div id="loading-bar-fill"></div></div>
+    </div>
+  </div>
+
   <!-- Intro Screen -->
-  <div id="intro-screen" class="screen active">
+  <div id="intro-screen" class="screen">
     <div class="intro-content">
       <h1 class="game-title">CSIGA</h1>
       <p class="game-subtitle">The Game</p>
+      <button id="intro-continue-btn" class="btn-primary hidden">Continue</button>
+      <button id="start-btn" class="btn-primary">Start Game</button>
+      <p id="save-note" class="save-note hidden"></p>
       <div class="intro-description">
         <p>Six friends. Six missions. One goal — complete them all and meet at the <strong>Trabant Pub</strong>!</p>
         <p>Each character has a unique location, enemies, weapon, and target to reach. Switch between them freely until each mission is done.</p>
@@ -28,8 +41,7 @@
           <div class="char-preview"><span class="char-icon">💻</span><span class="char-text"><span class="char-name">Sanyi</span><span class="char-desc">Reach the mainframe</span></span></div>
         </div>
       </div>
-      <p class="credits">Goal images: OpenClipart (public domain) · Cartoon snail: Laboratoires Servier (CC BY-SA 3.0)</p>
-      <button id="start-btn" class="btn-primary">Start Game</button>
+      <p class="credits">Goal images: <a href="https://openclipart.org" target="_blank" rel="noopener">OpenClipart</a> (public domain) · Cartoon snail: <a href="https://commons.wikimedia.org/wiki/File:Animals_-_Snail_--_Smart-Servier.png" target="_blank" rel="noopener">SMART-Servier Medical Art / Laboratoires Servier</a> (CC BY-SA 3.0) · Sounds: <a href="https://kenney.nl/assets" target="_blank" rel="noopener">Kenney audio packs (CC0)</a> · <a href="https://opengameart.org/content/12-coin-sound-effects" target="_blank" rel="noopener">coin sounds (OpenGameArt, CC0)</a> · <a href="https://lpc.opengameart.org/content/high-pitch-scream-sounds2" target="_blank" rel="noopener">scream (LPC/OpenGameArt, CC0)</a> · <a href="https://opengameart.org/content/racing-car-engine-sound-loops" target="_blank" rel="noopener">car engine (OpenGameArt, CC0)</a> · Stage music (Pixabay, Content License): <a href="https://pixabay.com/music/video-games-arcadex-481367/" target="_blank" rel="noopener">Arcadex</a> · <a href="https://pixabay.com/music/video-games-level-vi-274939/" target="_blank" rel="noopener">Level VI</a> · <a href="https://pixabay.com/music/happy-childrens-tunes-gameotoon-481311/" target="_blank" rel="noopener">GameOtoon</a> · <a href="https://pixabay.com/music/video-games-8-bit-retro-522443/" target="_blank" rel="noopener">8-Bit Retro</a> · <a href="https://pixabay.com/music/video-games-8-bit-arcade-mode-158814/" target="_blank" rel="noopener">8-bit Arcade Mode</a> · <a href="https://pixabay.com/music/video-games-run-and-catch-x27em-full-version-retro-platform-game-music-442980/" target="_blank" rel="noopener">Run And Catch 'em</a> · End scene music: <a href="https://pixabay.com/music/video-games-a-video-game-248444/" target="_blank" rel="noopener">A Video Game</a></p>
     </div>
   </div>
 
@@ -71,9 +83,17 @@
 
   <!-- Game HUD -->
   <div id="game-hud" class="hidden">
+    <button id="pause-btn" class="pause-btn" title="Pause (P or ESC)">&#9208;<span class="key-hint">esc</span></button>
+    <button id="mute-btn" class="mute-btn" title="Mute sound + music (M)"><span id="mute-icon">&#128266;</span><span class="key-hint">m</span></button>
     <div id="character-bar"></div>
     <div id="score-display">
+      <div id="hearts-display"><span id="hearts-value"></span></div>
+      <div id="dodge-display">DODGE<span id="dodge-meter"><span id="dodge-meter-fill"></span></span></div>
+      <div id="ally-display">ALLY<span id="ally-meter"><span id="ally-meter-fill"></span></span></div>
+      <div id="lives-display">LIVES <span id="lives-value">3</span></div>
       <span id="score-label">Score: </span><span id="score-value">0</span>
+      <span id="combo-display" class="hidden"></span>
+      <span id="relic-display" class="hidden"></span>
     </div>
     <div id="mission-notification" class="hidden">Mission Completed!</div>
   </div>
@@ -92,7 +112,23 @@
         <button class="touch-btn" id="btn-down">▼</button>
       </div>
     </div>
-    <button class="touch-btn" id="btn-fire">🔥</button>
+    <div id="touch-actions">
+      <button class="touch-btn" id="btn-fire">🔥</button>
+    </div>
+  </div>
+
+  <!-- Action buttons (dodge / ally): visible on desktop AND mobile during gameplay -->
+  <div id="action-buttons" class="hidden">
+    <button class="action-btn" id="btn-dodge" title="Dodge roll (G)">
+      <span class="cd-ring"></span>
+      <span class="action-icon">💨</span>
+      <span class="action-key">G</span>
+    </button>
+    <button class="action-btn" id="btn-ally" title="Summon ally (H)">
+      <span class="cd-ring"></span>
+      <span class="action-icon">🚗</span>
+      <span class="action-key">H</span>
+    </button>
   </div>
 
   <!-- Rotating gameplay hints -->
@@ -101,6 +137,30 @@
   <!-- End Game Sequence (rendered on the canvas with the real game characters) -->
   <div id="endgame-screen" class="screen">
     <button id="restart-btn" class="btn-primary hidden">Restart Game</button>
+  </div>
+
+  <!-- Arcade GAME OVER screen with continue countdown -->
+  <div id="gameover-screen" class="screen">
+    <div class="gameover-panel">
+      <div class="gameover-title">GAME OVER</div>
+      <div class="gameover-sub">No lives left — the run ends unless you continue!</div>
+      <div id="gameover-countdown" class="gameover-countdown">CONTINUE IN 10</div>
+      <button id="continue-btn" class="btn-primary">CONTINUE</button>
+      <button id="quit-btn" class="btn-ghost">MAIN MENU</button>
+    </div>
+  </div>
+
+  <!-- Pause overlay (P / ESC): volume + screen-shake toggles -->
+  <div id="pause-overlay" class="hidden">
+    <div class="pause-panel">
+      <h2 class="pause-title">PAUSED</h2>
+      <label class="pause-row"><span>Volume</span><input type="range" id="pause-volume" min="0" max="100" value="100"></label>
+      <label class="pause-row"><span>Music</span><input type="range" id="pause-music-volume" min="0" max="100" value="100"></label>
+      <label class="pause-row"><input type="checkbox" id="pause-shake" checked><span>Screen shake</span></label>
+      <button id="resume-btn" class="btn-primary">Resume</button>
+      <button id="pause-mainmenu-btn" class="btn-ghost">Main Menu</button>
+      <p class="pause-hint">P or ESC to resume</p>
+    </div>
   </div>
 </div>
 <script src="game.js"></script>

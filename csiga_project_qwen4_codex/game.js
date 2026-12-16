@@ -18,8 +18,34 @@ const PANIC_WINDOW_MS = 280;   // window used to spot a sudden heading change
 const PANIC_MIN_ANGLE = 1.75;  // rad (~100 deg): minimum heading snap for a panic dodge
 const THREAT_DIST     = 420;   // px: incoming shots closer than this can force a dodge
 const THREAT_TIME_MS  = 900;   // ms: the shot must be able to reach the player this soon
+
+// --- Summonable ally tuning ---
+const ALLY_COOLDOWN = 15000;   // ms: the ally recharges automatically after a summon
+const ALLY_NAMES = ['Leányzó Monique', 'Sakkozólány Judit', 'Györgyi', 'Mädchen', 'Ehefrau', 'Zasszony'];
+function allyName() { return ALLY_NAMES[currentChar] || 'Györgyi'; }
+const ALLY_CHARGE_BOOST_MS = 15000; // ms an ally-charge pickup shaves off that recharge
+// Ally boost pickup: for a short window the ally's car shoots twice as fast and
+// her shots deal double damage (they can even chip the boss during the window).
+const ALLY_BOOST_MS = 20000;        // ms the boosted-fire window lasts
+const ALLY_BOOST_POWERUP = { type: 'allyboost', icon: '\u26A1', color: '#f1c40f', desc: 'ALLY BOOST! Double fire rate + damage!' };
+const ALLY_STUN_MS  = 1400;    // ms an enemy stays stunned as her car passes
+const ALLY_BOSS_SHOT_CAP = 3;  // max ally gunshots per summon while the boss fight is on
 const FIRE_WINDOW_MS   = 400;  // ms: rolling window counting enemy shots for the maxFiring limit
 const POINTER_IDLE_MS  = 5000; // ms: hide mouse indicators after this much mouse inactivity
+
+// --- Entity size tuning (single place to adjust scales) ---
+const CHAR_SCALE = 1.15;    // characters, enemies and bosses
+const PICKUP_SCALE = 1.25;  // collectibles
+const PLAYER_W = Math.round(36 * CHAR_SCALE);   // 41
+const PLAYER_H = Math.round(60 * CHAR_SCALE);   // 69
+const ENEMY_W = Math.round(42 * CHAR_SCALE);    // 48
+const ENEMY_H = Math.round(54 * CHAR_SCALE);    // 62
+const BOSS_W = Math.round(84 * CHAR_SCALE);     // 97
+const BOSS_H = Math.round(108 * CHAR_SCALE);    // 124
+const TOKEN_SIZE = Math.round(22 * PICKUP_SCALE);   // 28
+const RELIC_SIZE = Math.round(24 * PICKUP_SCALE);   // 30
+const POWERUP_SIZE = Math.round(30 * PICKUP_SCALE); // 38
+const ONEUP_SIZE = Math.round(26 * PICKUP_SCALE);   // 33
 
 // Ground level: player and enemies walk along this line (fraction of screen height)
 const GROUND_RATIO = 0.62;
@@ -39,8 +65,518 @@ let canvas, ctx, W, H;
 let gameState = 'intro';
 let difficulty = null;
 let currentChar = 0;
+
+// --- Minimal WebAudio SFX ---
+// Tiny oscillator blips (shoot/kill/hurt/pickup) with a master volume the
+// pause-menu slider controls. Created on the first user gesture (Start Game).
+let audioCtx = null, masterGain = null;
+// Sound and music start UNMUTED when the page loads or reloads. Whatever the
+// player changes afterwards (speaker button + pause sliders) is kept for the
+// rest of the session; nothing is restored from storage, so a reload always
+// starts at full volume again.
+let volumePct = 100;
+let lastVolumePct = 100;  // level restored when unmuting (first unmute -> 100%)
+// Music channel: also unmuted by default. Every character stage has its own
+// looping track (MUSIC_FILES); playback starts with the stage and swaps when
+// the character is switched. The Trabant pub end scene has its own track.
+let musicPct = 100;
+let lastMusicPct = 100;   // level restored when unmuting music
+let musicGain = null;
+let screenShakeOn = true;
+try { screenShakeOn = localStorage.getItem('csiga_shake') !== '0'; } catch (e) {}
+
+function initAudio() {
+  if (audioCtx) return;
+  try {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    masterGain = masterGain || audioCtx.createGain();
+    masterGain.gain.value = (volumePct / 100) * 0.3;
+    masterGain.connect(audioCtx.destination);
+    musicGain = audioCtx.createGain();
+    musicGain.gain.value = 0; // nothing is connected to it until the music lands
+    musicGain.connect(masterGain);
+  } catch (e) { audioCtx = null; }
+  loadSfxFiles();
+}
+
+function playTone(freq, dur, type, vol) {
+  if (!audioCtx || volumePct <= 0) return;
+  if (audioCtx.state !== 'running') {
+    // Revive it inside this gesture if we can; never schedule tones into a
+    // suspended context (they would all fire at once when it resumes).
+    try { audioCtx.resume().catch(() => {}); } catch (e) {}
+    return;
+  }
+  try {
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = type;
+    o.frequency.value = freq;
+    g.gain.setValueAtTime(vol * 0.5, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+    o.connect(g);
+    g.connect(masterGain);
+    o.start();
+    o.stop(audioCtx.currentTime + dur);
+  } catch (e) {}
+}
+
+// --- File-based sound bank (CC0 audio in sounds/, see sounds/README.md) ---
+// Each entry maps a sound name to its mp3. Per-sound base gain and a minimum
+// retrigger gap keep overlapping spam (rapid fire, many deaths) from clipping.
+const SFX_FILES = {
+  shoot: 'sounds/shoot.mp3',
+  ally_shoot: 'sounds/ally_shoot.mp3',
+  dodge: 'sounds/dodge.mp3',
+  hit: 'sounds/hit.mp3',
+  enemy_die: 'sounds/enemy_die.mp3',
+  scream: 'sounds/scream.mp3',
+  shield_hit: 'sounds/shield_hit.mp3',
+  hurt: 'sounds/hurt.mp3',
+  player_die: 'sounds/player_die.mp3',
+  gameover: 'sounds/gameover.mp3',
+  car_engine: 'sounds/car_engine.mp3',
+  stomp: 'sounds/stomp.mp3',
+  boss_boom: 'sounds/boss_boom.mp3',
+  boss_rumble: 'sounds/boss_rumble.mp3',
+  beep: 'sounds/beep.mp3',
+  pickup: 'sounds/pickup.mp3',
+  mission: 'sounds/mission.mp3',
+  phase2: 'sounds/phase2.mp3',
+  click: 'sounds/click.mp3',
+  pickup_life: 'sounds/pickup_life.mp3',
+  pickup_shield: 'sounds/pickup_shield.mp3',
+  pickup_speed: 'sounds/pickup_speed.mp3',
+  pickup_power: 'sounds/pickup_power.mp3',
+  pickup_heal: 'sounds/pickup_heal.mp3',
+  pickup_special: 'sounds/pickup_special.mp3',
+  pickup_ally: 'sounds/pickup_ally.mp3',
+  pickup_vehicle: 'sounds/pickup_vehicle.mp3',
+  coin: 'sounds/coin.mp3',
+  enemy_shoot: 'sounds/enemy_shoot.mp3'
+};
+const SFX_GAIN = {
+  shoot: 0.8, ally_shoot: 0.6, dodge: 0.7, hit: 0.8, enemy_die: 0.8, scream: 0.9,
+  shield_hit: 0.8, hurt: 0.9, player_die: 0.8, gameover: 0.9, car_engine: 0.9,
+  stomp: 2.0, boss_boom: 0.9, boss_rumble: 1.1, beep: 0.5, pickup: 0.7,
+  mission: 0.9, phase2: 0.7, click: 0.5,
+  pickup_life: 0.8, pickup_shield: 0.75, pickup_speed: 0.75, pickup_power: 0.75,
+  pickup_heal: 0.75, pickup_special: 0.75, pickup_ally: 0.75, pickup_vehicle: 0.75,
+  coin: 0.8, enemy_shoot: 0.55
+};
+const SFX_MIN_GAP = {
+  shoot: 50, ally_shoot: 120, dodge: 150, hit: 60, enemy_die: 90, scream: 350,
+  shield_hit: 150, hurt: 200, player_die: 500, gameover: 1500, stomp: 400,
+  boss_boom: 500, boss_rumble: 500, beep: 400, pickup: 120, mission: 1000,
+  phase2: 1000, click: 80,
+  pickup_life: 250, pickup_shield: 120, pickup_speed: 120, pickup_power: 120,
+  pickup_heal: 120, pickup_special: 120, pickup_ally: 120, pickup_vehicle: 120,
+  coin: 100, enemy_shoot: 120
+};
+const sfxBuffers = {};    // name -> decoded AudioBuffer (WebAudio path)
+const sfxHtmlPool = {};   // name -> [Audio, Audio, Audio] fallback (works on file://)
+const sfxLastPlay = {};   // name -> timestamp of last trigger (throttle)
+const carEngine = { src: null, el: null }; // looping ally car engine
+let goBeepCycle = -1;     // idle "Go -> !" blink beep bookkeeping
+
+function makeHtmlPool(name, file) {
+  const pool = [];
+  for (let i = 0; i < 3; i++) {
+    const a = new Audio(file);
+    a.preload = 'auto';
+    try { a.load(); } catch (e) {} // start fetching now, not lazily at play time
+    pool.push(a);
+  }
+  sfxHtmlPool[name] = pool;
+}
+
+// Preload every sound into HTMLAudio elements at page load. Works on both
+// file:// and http(s), so the audio data is buffered before gameplay starts
+// and unmuting never waits on a cold load.
+function preloadAllSounds() {
+  for (const name in SFX_FILES) {
+    if (!sfxHtmlPool[name]) makeHtmlPool(name, SFX_FILES[name]);
+  }
+}
+
+// On http(s) also decode everything into WebAudio buffers (lower latency);
+// the preloaded pool stays as a fallback. On file:// the pool is the path and
+// fetch would only spam CORS errors, so we skip it entirely.
+function loadSfxFiles() {
+  const httpOk = location.protocol === 'http:' || location.protocol === 'https:';
+  if (!httpOk) return;
+  for (const name in SFX_FILES) {
+    const file = SFX_FILES[name];
+    fetch(file)
+      .then(r => r.arrayBuffer())
+      .then(buf => audioCtx.decodeAudioData(buf))
+      .then(decoded => { sfxBuffers[name] = decoded; })
+      .catch(() => {});
+  }
+}
+
+// Play one named sound. Returns true when something actually played, so the
+// sfx* wrappers can fall back to their old oscillator blip when it cannot.
+function playSfx(name, volMul) {
+  if (volumePct <= 0) return false;
+  const mul = volMul === undefined ? 1 : volMul;
+  const now = Date.now();
+  const gap = SFX_MIN_GAP[name] || 0;
+  if (gap > 0 && sfxLastPlay[name] && now - sfxLastPlay[name] < gap) return false;
+  sfxLastPlay[name] = now;
+  const gain = (SFX_GAIN[name] || 0.8) * mul;
+  // Only take the WebAudio path when the context is actually running: a
+  // suspended context would silently swallow the sound, and the HTML pool
+  // below (which only needs click-activation) is the reliable fallback.
+  if (audioCtx && audioCtx.state === 'running' && sfxBuffers[name]) {
+    try {
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const src = audioCtx.createBufferSource();
+      src.buffer = sfxBuffers[name];
+      const g = audioCtx.createGain();
+      g.gain.value = gain;
+      src.connect(g);
+      g.connect(masterGain);
+      src.start();
+      return true;
+    } catch (e) { /* fall through to the HTML pool */ }
+  }
+  const pool = sfxHtmlPool[name];
+  if (pool) {
+    for (const a of pool) {
+      if (a.paused || a.ended) {
+        try {
+          a.volume = Math.min(1, gain * (volumePct / 100));
+          a.currentTime = 0;
+          a.play().catch(() => {});
+          return true;
+        } catch (e) {}
+      }
+    }
+  }
+  return false;
+}
+
+// Kick the audio pipeline so the first sound after unmuting is instant:
+// resume a suspended context, push a tiny silent buffer through the graph,
+// and make sure HTML-pool elements have started loading (file:// path).
+function warmUpAudio() {
+  if (audioCtx) {
+    if (audioCtx.state !== 'running') {
+      try { audioCtx.resume().catch(() => {}); } catch (e) {}
+    }
+    try {
+      const b = audioCtx.createBuffer(1, 1, audioCtx.sampleRate);
+      const s = audioCtx.createBufferSource();
+      s.buffer = b;
+      s.connect(masterGain);
+      s.start();
+    } catch (e) {}
+  }
+  for (const name in sfxHtmlPool) {
+    for (const a of sfxHtmlPool[name]) {
+      if (a.readyState === 0) { try { a.load(); } catch (e) {} }
+    }
+  }
+}
+
+// The ally car engine loops while she drives; started/stopped by the summon,
+// rescue and stage-reset hooks. The master gain (or the HTML element volume,
+// which the pause slider keeps in sync) controls how loud it is.
+function startCarEngine() {
+  if (carEngine.src || carEngine.el) return;
+  warmUpAudio(); // a suspended context would keep the loop silent
+  if (audioCtx && audioCtx.state === 'running' && sfxBuffers.car_engine) {
+    try {
+      const src = audioCtx.createBufferSource();
+      src.buffer = sfxBuffers.car_engine;
+      src.loop = true;
+      const g = audioCtx.createGain();
+      g.gain.value = SFX_GAIN.car_engine || 0.7;
+      src.connect(g);
+      g.connect(masterGain);
+      src.start();
+      carEngine.src = src;
+      return;
+    } catch (e) { /* fall through to the HTML element */ }
+  }
+  try {
+    const a = new Audio(SFX_FILES.car_engine);
+    a.loop = true;
+    a.volume = Math.min(1, (SFX_GAIN.car_engine || 0.7) * (volumePct / 100));
+    a.play().catch(() => {});
+    carEngine.el = a;
+  } catch (e) {}
+}
+
+function stopCarEngine() {
+  if (carEngine.src) { try { carEngine.src.stop(); } catch (e) {} carEngine.src = null; }
+  if (carEngine.el) {
+    try { carEngine.el.pause(); carEngine.el.currentTime = 0; } catch (e) {}
+    carEngine.el = null;
+  }
+}
+
+// sfx* wrappers: prefer the recorded file, fall back to the old tone blips so
+// the game still has audio if a file fails to load.
+function sfxShoot()     { if (!playSfx('shoot')) playTone(520, 0.07, 'square', 0.2); }
+function sfxKill()      { if (!playSfx('enemy_die')) playTone(180, 0.12, 'sawtooth', 0.35); }
+function sfxHurt()      { if (!playSfx('hurt')) playTone(110, 0.28, 'sawtooth', 0.45); }
+function sfxPickup()    { if (!playSfx('pickup')) playTone(880, 0.10, 'sine', 0.35); }
+function sfxCoin()      { if (!playSfx('coin')) { playTone(988, 0.07, 'square', 0.28); setTimeout(() => playTone(1319, 0.12, 'square', 0.28), 70); } }
+function sfxEnemyShoot() { if (!playSfx('enemy_shoot')) playTone(392, 0.07, 'square', 0.18); }
+// Power-up grab sounds: each effect family gets its own sound so every grab
+// feels distinct. Themed tokens keep the generic pickup sound; the hidden 1-UP
+// uses pickup_life.
+const POWERUP_SOUND = {
+  espresso: 'pickup_speed', rapid: 'pickup_speed', multitool: 'pickup_speed',
+  shell: 'pickup_shield', hardhat: 'pickup_shield', toblerone: 'pickup_shield', firewall: 'pickup_shield',
+  spread: 'pickup_power', shake: 'pickup_power', goldbar: 'pickup_power', double: 'pickup_power',
+  fondue: 'pickup_heal',
+  garlic: 'pickup_special', bait: 'pickup_special', glasses: 'pickup_special', ddos: 'pickup_special',
+  admin: 'pickup_ally', allyboost: 'pickup_ally', allycharge: 'pickup_ally',
+  mercedes: 'pickup_vehicle'
+};
+function sfxPowerup(type) {
+  const name = POWERUP_SOUND[type] || 'pickup';
+  if (!playSfx(name)) playTone(880, 0.10, 'sine', 0.35);
+}
+function sfxDodge()     { if (!playSfx('dodge')) playTone(300, 0.12, 'sine', 0.15); }
+function sfxHit()       { if (!playSfx('hit')) playTone(240, 0.08, 'square', 0.2); }
+function sfxScream()    { playSfx('scream'); }
+function sfxShieldHit() { if (!playSfx('shield_hit')) playTone(660, 0.12, 'sine', 0.25); }
+function sfxPlayerDie() { if (!playSfx('player_die')) playTone(140, 0.40, 'sawtooth', 0.40); }
+function sfxGameOver()  { if (!playSfx('gameover')) playTone(90, 0.50, 'sawtooth', 0.35); }
+function sfxStomp()     { if (!playSfx('stomp')) playTone(70, 0.35, 'sawtooth', 0.50); }
+function sfxBossDie()   { playSfx('boss_boom', 1); playSfx('boss_rumble', 0.9); }
+function sfxBeep()      { if (!playSfx('beep')) playTone(880, 0.08, 'square', 0.10); }
+function sfxMission()   { if (!playSfx('mission')) playTone(660, 0.25, 'sine', 0.30); }
+function sfxPhase2()    { if (!playSfx('phase2')) playTone(440, 0.20, 'sine', 0.25); }
+function sfxClick()     { if (!playSfx('click')) playTone(500, 0.05, 'square', 0.12); }
+function sfxUiHover()   { playSfx('click', 0.25); } // soft tick when hovering a menu button
+
+// --- Mute / volume control ----------------------------------------------
+// The game always starts unmuted. One master mute (HUD speaker button or the
+// M key) silences BOTH the sound effects and the music at once; the pause
+// menu keeps separate sliders for each channel. Muting remembers both levels
+// and zeroes them; unmuting restores them and resumes the tune of the
+// current screen (stage music, or the pub track in the end scene).
+// Everything funnels through applyVolume()/applyMusicVolume() so the master
+// gain, the looping car engine (HTML Audio ignores masterGain), the sliders
+// and the button icon stay in sync.
+function applyVolume() {
+  if (masterGain) masterGain.gain.value = (volumePct / 100) * 0.3;
+  if (carEngine.el) carEngine.el.volume = Math.min(1, (SFX_GAIN.car_engine || 0.7) * (volumePct / 100));
+  const volEl = document.getElementById('pause-volume');
+  if (volEl) volEl.value = volumePct;
+  updateMuteBtn();
+}
+function updateMuteBtn() {
+  const btn = document.getElementById('mute-btn');
+  if (!btn) return;
+  // Muted only when BOTH channels are silent; one audible channel = unmuted.
+  const muted = volumePct <= 0 && musicPct <= 0;
+  const icon = document.getElementById('mute-icon') || btn;
+  icon.textContent = muted ? '\u{1F507}' : '\u{1F50A}';
+  btn.title = muted ? 'Unmute sound + music (M)' : 'Mute sound + music (M)';
+  btn.classList.toggle('muted', muted);
+}
+function toggleMute() {
+  if (volumePct > 0 || musicPct > 0) {
+    // Muting: remember both current levels, then zero them and stop the music.
+    lastVolumePct = volumePct;
+    lastMusicPct = musicPct;
+    volumePct = 0;
+    musicPct = 0;
+    stopMusic();
+  } else {
+    // Unmuting: restore the levels from before the mute.
+    volumePct = lastVolumePct;
+    musicPct = lastMusicPct;
+    if (volumePct <= 0 && musicPct <= 0) { volumePct = 100; musicPct = 100; }
+    initAudio(); // make sure the context exists even if this is the first gesture
+    warmUpAudio(); // make sounds ready immediately after unmuting
+    sfxClick();
+    if (musicPct > 0) {
+      // Resume the tune that belongs to the current screen: the end scene has
+      // its own track; intro/gameover screens stay silent.
+      if (gameState === 'endgame') playEndMusic();
+      else playMusicForChar(currentChar);
+    }
+  }
+  applyVolume();
+  applyMusicVolume();
+}
+
+// --- Music volume control (unmuted by default, same pattern as sound) ------
+// Tracks play through looping HTML Audio elements (they work on file:// too,
+// unlike the decoded-buffer WebAudio path), so the volume lives on the
+// elements themselves and musicGain stays a silent placeholder.
+function applyMusicVolume() {
+  if (musicGain) musicGain.gain.value = (musicPct / 100) * 0.3;
+  const v = musicVolume();
+  for (const k in musicEls) { try { musicEls[k].volume = v; } catch (e) {} }
+  const musEl = document.getElementById('pause-music-volume');
+  if (musEl) musEl.value = musicPct;
+  updateMuteBtn();
+}
+
+// --- Per-stage music ---------------------------------------------------------
+// One looping track per character; switching characters simply swaps the
+// active element. Elements are created lazily and cached, so page load stays
+// light and each track streams in on first use. All entry points into a
+// stage are click gestures, so autoplay policies allow playback.
+const MUSIC_FILES = [
+  'sounds/music_adriano.mp3', // Adriano - Szeged streets
+  'sounds/music_pali.mp3',    // Pali    - forest house
+  'sounds/music_attis.mp3',   // Attis   - residential area
+  'sounds/music_gyurka.mp3',  // Gyurka  - Mercedes factory
+  'sounds/music_miki.mp3',    // Miki    - Switzerland
+  'sounds/music_sanyi.mp3',   // Sanyi   - server room
+];
+const MUSIC_END_FILE = 'sounds/music_endgame.mp3'; // Trabant pub end scene
+const MUSIC_VOL = 0.5;   // music sits underneath the SFX channel
+const musicEls = {};     // charIdx -> looping HTMLAudioElement (lazy)
+let musicChar = -1;      // whose track is loaded/playing right now
+
+function musicVolume() { return Math.min(1, (musicPct / 100) * MUSIC_VOL); }
+
+function musicAllowed() {
+  return musicPct > 0 && (gameState === 'gameplay' || gameState === 'paused');
+}
+
+function stopMusic() {
+  for (const k in musicEls) {
+    try { musicEls[k].pause(); musicEls[k].currentTime = 0; } catch (e) {}
+  }
+  musicChar = -1;
+}
+
+function playMusicForChar(idx) {
+  const file = MUSIC_FILES[idx];
+  if (!file) return;
+  if (!musicAllowed()) { stopMusic(); return; }
+  const cur = musicEls[idx];
+  // Already playing this character's track: only refresh the volume.
+  if (musicChar === idx && cur && !cur.paused) { cur.volume = musicVolume(); return; }
+  for (const k in musicEls) {
+    if (Number(k) !== idx) {
+      try { musicEls[k].pause(); musicEls[k].currentTime = 0; } catch (e) {}
+    }
+  }
+  let el = cur;
+  if (!el) {
+    el = new Audio(file);
+    el.loop = true;
+    el.preload = 'auto';
+    musicEls[idx] = el;
+  }
+  musicChar = idx;
+  el.volume = musicVolume();
+  try { el.currentTime = 0; } catch (e) {}
+  const p = el.play();
+  if (p && p.catch) p.catch(() => {}); // autoplay/decode hiccups stay silent
+}
+
+// The Trabant pub end scene plays its own looping celebratory track, cached
+// under the 'end' key. musicChar becomes 'end' so stage tracks know to yield.
+function playEndMusic() {
+  if (musicPct <= 0) return;
+  stopMusic();
+  let el = musicEls['end'];
+  if (!el) {
+    el = new Audio(MUSIC_END_FILE);
+    el.loop = true;
+    el.preload = 'auto';
+    musicEls['end'] = el;
+  }
+  musicChar = 'end';
+  el.volume = musicVolume();
+  try { el.currentTime = 0; } catch (e) {}
+  const p = el.play();
+  if (p && p.catch) p.catch(() => {});
+}
+
 let completed = [false,false,false,false,false,false];
+// Per-mission star rating records: { timeMs, hits, kills, stars }
+let missionStats = [null,null,null,null,null,null];
+
+// --- Progress persistence (localStorage) ---
+// Mission progress and scores survive a page refresh; the restart button
+// (or GAME OVER -> MAIN MENU) is the only way to wipe the save.
+const SAVE_KEY = 'csiga_save_v1';
+let saveThrottle = 0;
+let resumeSave = false; // intro choice: continue a saved run, or start from beginning
+
+function saveProgress() {
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify({ v: 1, completed, scores, missionStats, relicUnlocked, savedAt: Date.now() }));
+  } catch (e) { /* storage unavailable: play without saving */ }
+}
+
+function clearProgress() {
+  try { localStorage.removeItem(SAVE_KEY); } catch (e) {}
+}
+
+// Apply a saved game if one exists. Returns true when progress was resumed.
+// A save with all six missions done is ignored — there is nothing left to play.
+function loadProgress() {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return false;
+    const d = JSON.parse(raw);
+    if (!d || d.v !== 1 || !Array.isArray(d.completed) || d.completed.length !== 6) return false;
+    if (d.completed.every(Boolean)) return false;
+    completed = d.completed.map(Boolean);
+    if (Array.isArray(d.scores) && d.scores.length === 6) scores = d.scores.map(n => Number(n) || 0);
+    if (Array.isArray(d.missionStats)) missionStats = d.missionStats;
+    if (Array.isArray(d.relicUnlocked) && d.relicUnlocked.length === 6) relicUnlocked = d.relicUnlocked.map(Boolean);
+    return true;
+  } catch (e) { return false; }
+}
+
+// Missions completed in the save file (for the intro screen note), 0 if none.
+function savedMissionCount() {
+  try {
+    const d = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+    return d && Array.isArray(d.completed) ? d.completed.filter(Boolean).length : 0;
+  } catch (e) { return 0; }
+}
+
+// Per-mission completion flags from the save file (null when there is none).
+function savedCompleted() {
+  try {
+    const d = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+    return d && Array.isArray(d.completed) ? d.completed.map(Boolean) : null;
+  } catch (e) { return null; }
+}
+
+function refreshSaveNote() {
+  const el = document.getElementById('save-note');
+  const cont = document.getElementById('intro-continue-btn');
+  const start = document.getElementById('start-btn');
+  const n = savedMissionCount();
+  const hasSave = n > 0 && n < 6; // a 6/6 save is dead: loadProgress ignores it
+  if (hasSave) {
+    if (el) { el.textContent = `Saved progress: ${n}/6 missions complete.`; el.classList.remove('hidden'); }
+    if (start) start.textContent = 'Start from beginning';
+    if (cont) cont.classList.remove('hidden');
+  } else {
+    if (el) el.classList.add('hidden');
+    if (start) start.textContent = 'Start Game';
+    if (cont) cont.classList.add('hidden');
+  }
+  // Intro roster: badge the missions that are already complete in the save.
+  const done = savedCompleted();
+  document.querySelectorAll('.char-preview').forEach((prev, idx) => {
+    const i = prev.dataset.char !== undefined ? Number(prev.dataset.char) : idx;
+    prev.classList.toggle('done', !!done && !!done[i]);
+  });
+}
 let scores = [0,0,0,0,0,0];
+let relicUnlocked = [false,false,false,false,false,false];
+let lives = 3; // arcade life pool, shared across all six characters
+let gameOverCountdown = 0;
 let charGameStates = [];
 let animFrame;
 let lastTime = 0;
@@ -56,11 +592,65 @@ let mouse = { x: 0, y: 0, left: false, right: false, over: false, lastMoveClock:
 let globalClock = 0;
 
 // --- Per-character game state ---
+// Per-character power-up tables: type id, emoji icon, glow color, pickup message.
+// A character only appears here once its effects are implemented, so nothing
+// half-working can ever spawn. Each character's set lands with its own idea.
+const POWERUP_DEFS = {
+  0: [
+    { type: 'espresso', icon: '☕', color: '#a0745a', desc: 'ESPRESSO! Speed boost!' },
+    { type: 'shell', icon: '🐌', color: '#c9b896', desc: 'CSIGA SHELL! Shield up!' },
+    { type: 'garlic', icon: '🧄', color: '#f0f0e0', desc: 'GARLIC BLAST! Shoppers repelled!' }
+  ],
+  1: [
+    { type: 'spread', icon: '🧴', color: '#2ecc71', desc: 'PESTICIDE UPGRADE! 3-way spray!' },
+    { type: 'rapid', icon: '💨', color: '#3498db', desc: 'GARDEN HOSE! Rapid fire!' },
+    { type: 'bait', icon: '🐜', color: '#a0745a', desc: 'ANT BAIT! The ants are distracted!' }
+  ],
+  2: [
+    { type: 'glasses', icon: '🕶️', color: '#5d6d7e', desc: 'SUNGLASSES! Everyone freezes!' },
+    { type: 'shake', icon: '💪', color: '#e74c3c', desc: 'PROTEIN SHAKE! Power shots!' }
+  ],
+  3: [
+    { type: 'hardhat', icon: '⛑️', color: '#f1c40f', desc: 'HARD HAT! Shield up!' },
+    { type: 'multitool', icon: '🔧', color: '#95a5a6', desc: 'MULTITOOL! Rapid wrenches!' },
+    { type: 'mercedes', icon: '🔑', color: '#bdc3c7', desc: 'MERCEDES KEY! It drives in!' }
+  ],
+  4: [
+    { type: 'goldbar', icon: '🪙', color: '#f1c40f', desc: 'GOLD BAR! Piercing banknotes!' },
+    { type: 'toblerone', icon: '🍫', color: '#b0713a', desc: 'TOBLERONE! Shield up!' },
+    { type: 'fondue', icon: '🧀', color: '#f39c12', desc: 'FONDUE! A heart restored!' }
+  ],
+  5: [
+    { type: 'firewall', icon: '🔥', color: '#e74c3c', desc: 'FIREWALL! 3 hits absorbed!' },
+    { type: 'admin', icon: '👑', color: '#9b59b6', desc: 'ADMIN RIGHTS! Untouchable!' },
+    { type: 'ddos', icon: '💻', color: '#3498db', desc: 'DDOS! Screen wiped!' }
+  ]
+};
+
+// A power-up shared by every character: it spawns once in each stage on top of
+// the character-specific set.
+const SHARED_POWERUP = { type: 'double', icon: '⚡', color: '#f1c40f', desc: 'DOUBLE SHOT! Twice the fun!' };
+
+// Themed collectible tokens scattered through each stage: small bonus-point
+// pickups that reward exploring off the main path instead of beelining to the goal.
+// Shared ally-charge pickup: one per stage, boosts the ally recharge when grabbed.
+const ALLY_CHARGE_POWERUP = { type: 'allycharge', icon: '🔋', color: '#2ecc71', desc: 'ALLY CHARGE! Recharge boosted!' };
+
+const TOKEN_THEMES = [
+  { icon: '🐌', color: '#e67e22' }, // Adriano: csigas
+  { icon: '🍄', color: '#e74c3c' }, // Pali: forest mushrooms
+  { icon: '🌴', color: '#2ecc71' }, // Attis: resort palm tokens
+  { icon: '🔧', color: '#95a5a6' }, // Gyurka: wrenches
+  { icon: '💶', color: '#f1c40f' }, // Miki: banknotes
+  { icon: '💾', color: '#3498db' }  // Sanyi: floppy binary tokens
+];
+const TOKEN_FALLBACK = { icon: '⭐', color: '#f1c40f' };
+
 function createCharGameState(idx) {
   const diff = DIFFICULTY_CONFIG[difficulty];
   const lvl = LEVELS[idx];
   const state = {
-    player: { x: 80, y: groundY() - 60, vx: 0, vy: 0, w: 36, h: 60, blinking: false, blinkTimer: 0, dying: false, dieTimer: 0, invincible: false, invTimer: 0, walkPhase: 0, facing: 1, moving: false, running: false, startY: 0, aimX: 1, aimY: 0 },
+    player: { x: 80, y: groundY() - PLAYER_H, vx: 0, vy: 0, w: PLAYER_W, h: PLAYER_H, blinking: false, blinkTimer: 0, dying: false, dieTimer: 0, invincible: false, invTimer: 0, hearts: 3, maxHearts: 3, shield: 0, speedUntil: 0, spreadUntil: 0, rapidUntil: 0, powerShotUntil: 0, pierceUntil: 0, adminUntil: 0, doubleUntil: 0, walkPhase: 0, facing: 1, moving: false, running: false, startY: 0, aimX: 1, aimY: 0 },
     camera: { x: 0, y: 0, targetX: 0, targetY: 0 },
     enemies: [],
     projectiles: [],
@@ -68,18 +658,28 @@ function createCharGameState(idx) {
     target: { ...lvl.target, pulsePhase: 0 },
     decorations: lvl.decorations.map(d => ({...d})),
     missionDone: false,
+    tokensCollected: 0,
+    combo: 0,
+    relicsFound: 0,
+    baitUntil: 0,
+    freezeUntil: 0,
     rightIdle: 0,
-    dodgeTimer: 0, dodgeCooldown: 0, dodgeInv: 0, dodgeDx: 0, dodgeDy: 0, dodgeMsgShown: false,
+    prankStrikeAt: 0, // Adriano prank: when the forced strike lands (stage ms)
+    dodgeTimer: 0, dodgeCooldown: 0, dodgeInv: 0, dodgeDx: 0, dodgeDy: 0, dodgeMsgShown: false, dodgeQueued: false,
     dirWatchX: 0, dirWatchY: 0, dirWatchT: 0, clock: 0,
     enemySpawnTimer: 0,
     activeEnemies: 0,
+    stats: { kills: 0, hits: 0 },
     noEnemyFireTimer: 0,
-    gyorgyi: { active: false, timer: 0, cooldown: 0, sinceLast: 0, x: 0, y: 0, wheel: 0 },
+    gyorgyi: { active: false, summoned: false, timer: 0, cooldown: 0, sinceLast: 0, x: 0, y: 0, wheel: 0, dir: 1, lastShot: 0, boostUntil: 0, bossShots: 0 },
+    carAttack: { active: false, x: 0, y: 0, w: 130, h: 54, vx: 0, wheel: 0 },
     // End-of-stage boss fight (spawned when the player reaches the goal area)
     boss: { spawned: false, active: false, defeated: false, dying: false, entering: false,
             type: lvl.enemyType,
-            x: 0, y: 0, w: 84, h: 108, hp: 0, maxHp: 0, wpIndex: 0,
-            pauseUntil: 0, shootTimer: 0, dieTimer: 0, seed: Math.random(), walkPhase: 0,
+            x: 0, y: 0, w: BOSS_W, h: BOSS_H, hp: 0, maxHp: 0, wpIndex: 0,
+            pauseUntil: 0, shootTimer: 0, dieTimer: 0, seed: Math.random(), walkPhase: 0, phase2: false, summonTimer: 0,
+            chargeState: 'idle', chargeTimer: 0, chargeTx: 0, chargeTy: 0, chargeDx: 0, chargeDy: 0,
+            stompAcc: 0,
             speechText: '', speechUntil: 0 }
   };
   // Start a little below the sky/ground line so it is obvious the player can walk down
@@ -87,6 +687,107 @@ function createCharGameState(idx) {
   const bandBottom = H - 12 - state.player.h;
   state.player.startY = bandTop + Math.min(90, Math.max(0, (bandBottom - bandTop) * 0.25));
   state.player.y = state.player.startY;
+  // Rare hidden 1-UP: a themed collectible tucked into the far half of the
+  // level, away from scenery and off the direct path to the goal.
+  let puX = 0, puY = 0;
+  for (let tries = 0; tries < 12; tries++) {
+    puX = lvl.width * (0.45 + Math.random() * 0.42);
+    puY = bandTop + 14 + Math.random() * Math.max(10, (bandBottom - bandTop) - 30);
+    const puRect = { x: puX - 34, y: puY - 24, w: 94, h: 74 };
+    let clash = false;
+    for (const d of state.decorations) {
+      if (typeof d.x !== 'number' || typeof d.w !== 'number') continue;
+      const dTop = d.y !== undefined ? d.y : groundY() + (d.bandOff || 0) * (H - 12 - groundY()) - 40;
+      if (aabbCheck(puRect, { x: d.x, y: dTop, w: d.w, h: 90 })) { clash = true; break; }
+    }
+    if (!clash) break;
+  }
+  state.pickup1up = { x: puX, y: puY, w: ONEUP_SIZE, h: ONEUP_SIZE, collected: false, phase: Math.random() * Math.PI * 2 };
+  // Character power-ups scattered through the stage (visible, pulsing)
+  state.powerups = [];
+  const puDefs = POWERUP_DEFS[idx] || [];
+  const spawnDefs = [];
+  for (let i = 0; i < 4 && puDefs.length; i++) {
+    spawnDefs.push(puDefs[Math.floor(Math.random() * puDefs.length)]);
+  }
+  if (SHARED_POWERUP) spawnDefs.push(SHARED_POWERUP);
+  if (ALLY_CHARGE_POWERUP) spawnDefs.push(ALLY_CHARGE_POWERUP);
+  if (ALLY_BOOST_POWERUP) spawnDefs.push(ALLY_BOOST_POWERUP);
+  for (const def of spawnDefs) {
+    let px = 0, py = 0;
+    for (let tries = 0; tries < 12; tries++) {
+      px = lvl.width * (0.18 + Math.random() * 0.66);
+      py = bandTop + 14 + Math.random() * Math.max(10, (bandBottom - bandTop) - 30);
+      let ok = true;
+      for (const d of state.decorations) {
+        if (typeof d.x !== 'number' || typeof d.w !== 'number') continue;
+        const dTop = d.y !== undefined ? d.y : groundY() + (d.bandOff || 0) * (H - 12 - groundY()) - 40;
+        if (aabbCheck({ x: px - 30, y: py - 20, w: 86, h: 70 }, { x: d.x, y: dTop, w: d.w, h: 90 })) { ok = false; break; }
+      }
+      if (ok && state.pickup1up && Math.abs(px - state.pickup1up.x) < 90 && Math.abs(py - state.pickup1up.y) < 70) ok = false;
+      if (ok) for (const other of state.powerups) {
+        if (Math.abs(px - other.x) < 90 && Math.abs(py - other.y) < 70) { ok = false; break; }
+      }
+      if (ok) break;
+    }
+    state.powerups.push({ x: px, y: py, w: POWERUP_SIZE, h: POWERUP_SIZE, type: def.type, icon: def.icon, color: def.color, desc: def.desc, phase: Math.random() * Math.PI * 2, collected: false });
+  }
+  // Themed bonus tokens scattered across the whole level.
+  const tokenTheme = TOKEN_THEMES[idx] || TOKEN_FALLBACK;
+  state.tokens = [];
+  for (let i = 0; i < 10; i++) {
+    let tx = 0, ty = 0;
+    for (let tries = 0; tries < 10; tries++) {
+      tx = lvl.width * (0.1 + Math.random() * 0.85);
+      ty = bandTop + 16 + Math.random() * Math.max(10, (bandBottom - bandTop) - 34);
+      let ok = true;
+      for (const d of state.decorations) {
+        if (typeof d.x !== 'number' || typeof d.w !== 'number') continue;
+        const dTop = d.y !== undefined ? d.y : groundY() + (d.bandOff || 0) * (H - 12 - groundY()) - 40;
+        if (aabbCheck({ x: tx - 20, y: ty - 16, w: 60, h: 56 }, { x: d.x, y: dTop, w: d.w, h: 90 })) { ok = false; break; }
+      }
+      if (ok && state.pickup1up && Math.abs(tx - state.pickup1up.x) < 60 && Math.abs(ty - state.pickup1up.y) < 50) ok = false;
+      if (ok) for (const other of state.powerups) {
+        if (Math.abs(tx - other.x) < 60 && Math.abs(ty - other.y) < 50) { ok = false; break; }
+      }
+      if (ok) for (const other of state.tokens) {
+        if (Math.abs(tx - other.x) < 70 && Math.abs(ty - other.y) < 50) { ok = false; break; }
+      }
+      if (ok) break;
+    }
+    state.tokens.push({ x: tx, y: ty, w: TOKEN_SIZE, h: TOKEN_SIZE, icon: tokenTheme.icon, color: tokenTheme.color, collected: false, phase: Math.random() * Math.PI * 2 });
+  }
+  // Hidden relic set: 5 golden amphorae tucked off the main path — the far half
+  // of the level, hugging the back (top) or front (bottom) edge of the ground
+  // band. Collect all 5 to unlock that character's golden portrait on the bar.
+  state.relics = [];
+  for (let i = 0; i < 5; i++) {
+    let rx = 0, ry = 0;
+    for (let tries = 0; tries < 14; tries++) {
+      rx = lvl.width * (0.25 + Math.random() * 0.7);
+      ry = (Math.random() < 0.5)
+        ? bandTop + 4 + Math.random() * 14
+        : bandBottom - 10 + Math.random() * 8;
+      let ok = true;
+      for (const d of state.decorations) {
+        if (typeof d.x !== 'number' || typeof d.w !== 'number') continue;
+        const dTop = d.y !== undefined ? d.y : groundY() + (d.bandOff || 0) * (H - 12 - groundY()) - 40;
+        if (aabbCheck({ x: rx - 18, y: ry - 14, w: 56, h: 50 }, { x: d.x, y: dTop, w: d.w, h: 90 })) { ok = false; break; }
+      }
+      if (ok && state.pickup1up && Math.abs(rx - state.pickup1up.x) < 60 && Math.abs(ry - state.pickup1up.y) < 50) ok = false;
+      if (ok) for (const other of state.powerups) {
+        if (Math.abs(rx - other.x) < 60 && Math.abs(ry - other.y) < 50) { ok = false; break; }
+      }
+      if (ok) for (const other of state.tokens) {
+        if (Math.abs(rx - other.x) < 60 && Math.abs(ry - other.y) < 50) { ok = false; break; }
+      }
+      if (ok) for (const other of state.relics) {
+        if (Math.abs(rx - other.x) < 80 && Math.abs(ry - other.y) < 40) { ok = false; break; }
+      }
+      if (ok) break;
+    }
+    state.relics.push({ x: rx, y: ry, w: RELIC_SIZE, h: RELIC_SIZE, collected: false, phase: Math.random() * Math.PI * 2 });
+  }
   spawnEnemies(state, idx, diff.enemyCount);
   return state;
 }
@@ -99,8 +800,8 @@ function spawnEnemies(state, charIdx, count) {
     const ex = startX + i * (lvl.width - startX - 400) / Math.max(count - 1, 1) + (Math.random() - 0.5) * 200;
     state.enemies.push({
       x: Math.min(ex, lvl.width - 300),
-      y: groundY() - 54,
-      w: 42, h: 54,
+      y: groundY() - ENEMY_H,
+      w: ENEMY_W, h: ENEMY_H,
       type: lvl.enemyType,
       alive: true,
       dying: false,
@@ -111,6 +812,7 @@ function spawnEnemies(state, charIdx, count) {
       vy: (Math.random() - 0.5) * 0.8,
       facing: 1,
       scared: 0,
+      stunUntil: 0,
       blockAI: Math.random() < 0.5,
       toHouse: charIdx === 1 && Math.random() < 0.4,
       frame: 0,
@@ -130,6 +832,7 @@ function respawnEnemy(state, charIdx, enemy) {
   enemy.x = nx;
   enemy.y = groundY() - enemy.h;
   enemy.scared = 0;
+  enemy.stunUntil = 0;
   enemy.alive = true;
   enemy.dying = false;
   enemy.dieTimer = 0;
@@ -169,6 +872,12 @@ function spawnBurst(x, y, color, n) {
   }
 }
 
+// Melee slash visual: a short-lived sweeping arc centered on the jab direction.
+function spawnSlash(x, y, ang) {
+  particles.push({ x, y, vx: 0, vy: 0, life: 220, maxLife: 220, size: 0,
+    color: '#ffffff', gravity: 0, slash: true, ang });
+}
+
 function spawnAmbient(state) {
   const cam = state.camera;
   if (currentChar === 1 && Math.random() < 0.06) {
@@ -206,6 +915,15 @@ function drawParticles(cam) {
   const prevAlign = ctx.textAlign;
   for (const pt of particles) {
     ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+    if (pt.slash) {
+      const t = 1 - pt.life / pt.maxLife; // 0 -> 1 over its life
+      ctx.strokeStyle = pt.color;
+      ctx.lineWidth = 5 * (1 - t) + 1;
+      ctx.beginPath();
+      ctx.arc(pt.x - cam.x, pt.y - cam.y, 24 + t * 16, pt.ang - 0.9, pt.ang + 0.9);
+      ctx.stroke();
+      continue;
+    }
     if (pt.text) {
       ctx.font = 'bold 17px Arial';
       ctx.textAlign = 'center';
@@ -519,6 +1237,19 @@ function drawBackground(charIdx, cam) {
   grad.addColorStop(1, tint(bg.sky, 1.22));
   ctx.fillStyle = grad;
   ctx.fillRect(0, -240, W, hor + 240);
+  // Warm sun with a soft halo (outdoor scenes): one consistent light source
+  // that the ground shadows below implicitly follow
+  if (charIdx === 0 || charIdx === 1 || charIdx === 2 || charIdx === 4) {
+    const sunX = W * 0.76, sunY = Math.min(H * 0.14, hor - 80);
+    const halo = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, 95);
+    halo.addColorStop(0, 'rgba(255,247,205,0.95)');
+    halo.addColorStop(0.3, 'rgba(255,240,170,0.35)');
+    halo.addColorStop(1, 'rgba(255,240,170,0)');
+    ctx.fillStyle = halo;
+    ctx.fillRect(sunX - 95, sunY - 95, 190, 190);
+    ctx.fillStyle = 'rgba(255,251,225,0.95)';
+    ctx.beginPath(); ctx.arc(sunX, sunY, 13, 0, Math.PI * 2); ctx.fill();
+  }
   // Soft atmospheric haze band just above the horizon for depth
   const haze = ctx.createLinearGradient(0, hor - 110, 0, hor);
   haze.addColorStop(0, 'rgba(255,255,255,0)');
@@ -779,6 +1510,13 @@ function drawDecoration(d, cam) {
       ? groundY() + d.bandOff * (H - 12 - groundY()) - d.h
       : d.y) - cam.y;
     if (sx + d.w < -50 || sx > W + 50) return;
+
+    // Grounding shadow under everything that stands on the ground
+    if (!NO_GROUND_SHADOW.has(d.type)) {
+      softShadow(ctx, sx + d.w / 2, sy + d.h,
+                 Math.max(6, Math.min(d.w * 0.55, 110)),
+                 d.type === 'building' ? 0.16 : 0.22);
+    }
 
     ctx.save();
     if (d.type === 'building') {
@@ -1407,6 +2145,29 @@ function tint(hex, f) {
   return 'rgb(' + Math.round(r) + ',' + Math.round(g) + ',' + Math.round(b) + ')';
 }
 
+// Soft grounding shadow: a radial-gradient blob squashed into an ellipse.
+// Every object that stands on the ground gets one so characters, enemies and
+// scenery sit on the surface instead of floating over it.
+function softShadow(g, cx, baseY, rx, alpha) {
+  const ry = Math.max(2.5, rx * 0.28);
+  g.save();
+  g.translate(cx, baseY);
+  g.scale(1, ry / rx);
+  const grad = g.createRadialGradient(0, 0, rx * 0.25, 0, 0, rx);
+  grad.addColorStop(0, 'rgba(0,0,0,' + alpha + ')');
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grad;
+  g.beginPath();
+  g.arc(0, 0, rx, 0, Math.PI * 2);
+  g.fill();
+  g.restore();
+}
+
+// Flat road decals and hanging/wall fixtures are already flat or airborne:
+// they must never get a ground shadow.
+const NO_GROUND_SHADOW = new Set(['pothole', 'manhole', 'roadpatch', 'oilstain', 'floormark',
+  'hazardstripe', 'flatstone', 'snowpatch', 'floorvent', 'cable', 'cablebundle', 'light', 'statuspanel']);
+
 function rr(x, y, w, h, r) {
   ctx.beginPath();
   if (ctx.roundRect) ctx.roundRect(x, y, w, h, r);
@@ -1497,6 +2258,70 @@ function rectRR(g, x, y, w, h, r) {
   g.fill();
 }
 
+// Whiskey bottle sprite (Miki's flying enemies + boss), shared across all art
+// themes because it is a scene prop rather than body art (like the weapon
+// projectiles). Styled after Pali's Jägermeister 1-UP bottle: dark cap with
+// gold foil band, narrow neck, shoulders, amber glass body, cream label "W".
+function drawWhiskeyBottleSprite(g, cx, topY, w, h) {
+  const capH = Math.max(4, h * 0.07);
+  const neckH = Math.max(6, h * 0.12);
+  const shoulderH = Math.max(4, h * 0.08);
+  const neckW = Math.max(5, w * 0.15);
+  const bodyW = Math.max(14, w * 0.44);
+  const bodyTop = topY + capH + neckH * 0.7;
+  const bodyH = topY + h - bodyTop;
+
+  // Dark cork cap with a gold foil band
+  g.fillStyle = '#2b1a0e';
+  rectRR(g, cx - neckW * 0.55, topY, neckW * 1.1, capH, 2);
+  g.fillStyle = '#c9a227';
+  g.fillRect(cx - neckW * 0.55, topY + capH * 0.6, neckW * 1.1, Math.max(1.2, capH * 0.25));
+
+  // Amber glass with a horizontal gradient so the cylinder reads as glass
+  const glass = g.createLinearGradient(cx - bodyW / 2, 0, cx + bodyW / 2, 0);
+  glass.addColorStop(0, '#6e3f10');
+  glass.addColorStop(0.3, '#a86a1c');
+  glass.addColorStop(0.5, '#d99a2b');
+  glass.addColorStop(0.7, '#a86a1c');
+  glass.addColorStop(1, '#6e3f10');
+  g.fillStyle = glass;
+  // Neck
+  rectRR(g, cx - neckW / 2, topY + capH * 0.8, neckW, neckH + shoulderH * 0.4, 2);
+  // Shoulder flare from neck width down to body width
+  g.beginPath();
+  g.moveTo(cx - neckW / 2, topY + capH + neckH * 0.9);
+  g.lineTo(cx + neckW / 2, topY + capH + neckH * 0.9);
+  g.lineTo(cx + bodyW / 2, bodyTop + shoulderH);
+  g.lineTo(cx - bodyW / 2, bodyTop + shoulderH);
+  g.closePath();
+  g.fill();
+  // Body
+  rectRR(g, cx - bodyW / 2, bodyTop, bodyW, bodyH, Math.max(3, bodyW * 0.16));
+
+  // Cream label with gold trim and a bold "W"
+  const labH = bodyH * 0.4;
+  const labY = bodyTop + bodyH * 0.28;
+  g.fillStyle = '#f3e5c0';
+  rectRR(g, cx - bodyW / 2 + 1.5, labY, bodyW - 3, labH, 2);
+  if (g.roundRect) {
+    g.strokeStyle = '#b8860b';
+    g.lineWidth = 1;
+    g.beginPath();
+    g.roundRect(cx - bodyW / 2 + 1.5, labY, bodyW - 3, labH, 2);
+    g.stroke();
+  }
+  g.fillStyle = '#5c3a10';
+  g.font = 'bold ' + Math.max(7, Math.round(bodyH * 0.2)) + 'px Arial';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText('W', cx, labY + labH / 2 + 0.5);
+  g.textBaseline = 'alphabetic';
+
+  // Vertical sheen so the glass catches the light
+  g.fillStyle = 'rgba(255,255,255,0.22)';
+  rectRR(g, cx - bodyW / 2 + bodyW * 0.14, bodyTop + bodyH * 0.05, Math.max(1.5, bodyW * 0.09), bodyH * 0.9, 1);
+}
+
 function rectLimb(g, x, y, len, width, color, angle, footColor) {
   const ex = x + Math.sin(angle) * len;
   const ey = y + Math.cos(angle) * len;
@@ -1547,6 +2372,7 @@ const RectangleSkin = {
   drawCharacter(g, o) {
     const pose = this.animateMovement(o);
     const pal = o.palette || {};
+    softShadow(g, o.x + o.w / 2, o.y + o.h, o.w * 0.6, 0.25);
     const shirt = pal.shirt || pal.skin || '#f5cba7';
     const pants = pal.pants || '#2c3e50';
     const torsoH = o.h * 0.55;
@@ -1614,12 +2440,7 @@ const RectangleSkin = {
         g.textAlign = 'center';
         g.fillText('T', sx + w/2, sy2 + h - 5);
       } else {
-        g.fillStyle = '#d4a017';
-        rectRR(g, sx + w/2 - 6, sy2 + 8, 12, h - 8, 3);
-        g.fillStyle = '#8B4513';
-        rectRR(g, sx + w/2 - 4, sy2, 8, 10, 2);
-        g.fillStyle = '#fff';
-        g.fillRect(sx + w/2 - 5, sy2 + 15, 10, 8);
+        drawWhiskeyBottleSprite(g, sx + w / 2, sy2, w, h);
       }
       const wingFlap = Math.sin(o.time * 0.02 + seed * 10) * 6;
       g.fillStyle = 'rgba(255,255,255,0.55)';
@@ -1797,6 +2618,9 @@ function ctDrawMan(g, o, opts) {
   const headR = h * 0.155;
   const headY = o.y + h * 0.155 - pose.bob;
 
+  // Grounding shadow (drawn before the lean transform so it stays flat)
+  softShadow(g, cx, o.y + h, w * 0.55, 0.25);
+
   g.save();
   if (pose.lean) {
     g.translate(cx, o.y + h);
@@ -1811,13 +2635,18 @@ function ctDrawMan(g, o, opts) {
   const legAngles = opts.moving ? [pose.swing, -pose.swing] : [0.04, -0.04];
   for (let i = 0; i < 2; i++) {
     const lx = cx + (i === 0 ? -hipDx : hipDx);
-    const foot = ctLimb(g, lx, hipY, legAngles[i], legLen, legW, pants);
+    // Far-side leg drawn slightly darker for depth
+    const foot = ctLimb(g, lx, hipY, legAngles[i], legLen, legW, i === 0 ? tint(pants, 0.78) : pants);
     ctShoe(g, foot.x, foot.y, '#2d3436', legW * 0.75);
   }
 
-  // Torso: shoulders wider than waist (male trapezoid), rounded
+  // Torso: shoulders wider than waist (male trapezoid), rounded, with a
+  // vertical light-to-dark gradient so the body reads as a volume
   const shW = w * 0.42, waistW = w * 0.30;
-  g.fillStyle = shirt;
+  const tgrad = g.createLinearGradient(0, shoulderY, 0, hipY);
+  tgrad.addColorStop(0, tint(shirt, 1.12));
+  tgrad.addColorStop(1, tint(shirt, 0.80));
+  g.fillStyle = tgrad;
   g.beginPath();
   g.moveTo(cx - shW, shoulderY + h * 0.03);
   g.quadraticCurveTo(cx - shW - 1.5, hipY - h * 0.10, cx - waistW, hipY);
@@ -1838,8 +2667,9 @@ function ctDrawMan(g, o, opts) {
     const ax = cx + (i === 0 ? -shW * 0.92 : shW * 0.92);
     const a = armAngles[i];
     const midA = a * 0.9;
-    const elbow = ctLimb(g, ax, shoulderY + h * 0.05, midA, armLen * 0.45, armW, shirt);
-    const hand = ctLimb(g, elbow.x, elbow.y, a, armLen * 0.55, armW * 0.8, skin);
+    const far = i === 0; // far-side arm slightly darker for depth
+    const elbow = ctLimb(g, ax, shoulderY + h * 0.05, midA, armLen * 0.45, armW, far ? tint(shirt, 0.85) : shirt);
+    const hand = ctLimb(g, elbow.x, elbow.y, a, armLen * 0.55, armW * 0.8, far ? tint(skin, 0.85) : skin);
     ctHand(g, hand.x, hand.y, armW * 0.62, skin);
     if (opts.bag && i === 1) {
       // shopping bag in the right hand
@@ -1853,6 +2683,11 @@ function ctDrawMan(g, o, opts) {
   // Neck + head + hair cap
   g.fillStyle = skin;
   g.fillRect(cx - h * 0.045, headY + headR * 0.6, h * 0.09, h * 0.06);
+  // Head: radial gradient lit from above (biased toward the facing side) for volume
+  const hgrad = g.createRadialGradient(cx + facing * headR * 0.25, headY - headR * 0.3, headR * 0.2, cx, headY, headR * 1.05);
+  hgrad.addColorStop(0, tint(skin, 1.10));
+  hgrad.addColorStop(1, tint(skin, 0.82));
+  g.fillStyle = hgrad;
   g.beginPath(); g.arc(cx, headY, headR, 0, Math.PI * 2); g.fill();
   g.fillStyle = hair;
   g.beginPath();
@@ -1900,6 +2735,9 @@ function ctDrawWoman(g, o, opts) {
   const headR = h * 0.14;
   const headY = o.y + h * 0.145 - pose.bob;
 
+  // Grounding shadow (drawn before the lean transform so it stays flat)
+  softShadow(g, cx, o.y + h, w * 0.55, 0.25);
+
   g.save();
   if (pose.lean) {
     g.translate(cx, o.y + h);
@@ -1932,13 +2770,17 @@ function ctDrawWoman(g, o, opts) {
   const legAngles = opts.moving ? [pose.swing, -pose.swing] : [0.03, -0.03];
   for (let i = 0; i < 2; i++) {
     const lx = cx + (i === 0 ? -hipDx : hipDx);
-    ctLimb(g, lx, hipY + h * 0.02, legAngles[i], legLen, legW, skin);
+    ctLimb(g, lx, hipY + h * 0.02, legAngles[i], legLen, legW, i === 0 ? tint(skin, 0.8) : skin);
     ctShoe(g, cx + (i === 0 ? -hipDx : hipDx) + Math.sin(legAngles[i]) * legLen, hipY + h * 0.02 + Math.cos(legAngles[i]) * legLen, '#e17055', legW * 0.7);
   }
 
-  // Hourglass torso: narrow shoulders -> waist -> wider hips, bare skin
+  // Hourglass torso: narrow shoulders -> waist -> wider hips, bare skin,
+  // vertical light-to-dark gradient for volume
   const shW = w * 0.30, waistW = w * 0.235, hipW = w * 0.42;
-  g.fillStyle = skin;
+  const tgrad = g.createLinearGradient(0, shoulderY, 0, hipY + h * 0.04);
+  tgrad.addColorStop(0, tint(skin, 1.10));
+  tgrad.addColorStop(1, tint(skin, 0.84));
+  g.fillStyle = tgrad;
   g.beginPath();
   g.moveTo(cx - shW, shoulderY + h * 0.02);
   g.quadraticCurveTo(cx - waistW - 1, chestY + h * 0.10, cx - waistW, hipY - h * 0.14);
@@ -1980,14 +2822,20 @@ function ctDrawWoman(g, o, opts) {
   for (let i = 0; i < 2; i++) {
     const ax = cx + (i === 0 ? -shW * 0.95 : shW * 0.95);
     const a = armAngles[i];
-    const elbow = ctLimb(g, ax, shoulderY + h * 0.03, a * 0.9, armLen * 0.45, armW, skin);
-    const hand = ctLimb(g, elbow.x, elbow.y, a, armLen * 0.55, armW * 0.85, skin);
+    const far = i === 0; // far-side arm slightly darker for depth
+    const elbow = ctLimb(g, ax, shoulderY + h * 0.03, a * 0.9, armLen * 0.45, armW, far ? tint(skin, 0.85) : skin);
+    const hand = ctLimb(g, elbow.x, elbow.y, a, armLen * 0.55, armW * 0.85, far ? tint(skin, 0.85) : skin);
     ctHand(g, hand.x, hand.y, armW * 0.6, skin);
   }
 
   // Neck + head + hair front (fringe/bun depending on style)
   g.fillStyle = skin;
   g.fillRect(cx - h * 0.04, headY + headR * 0.6, h * 0.08, h * 0.055);
+  // Head: radial gradient lit from above for volume
+  const hgrad = g.createRadialGradient(cx + facing * headR * 0.25, headY - headR * 0.3, headR * 0.2, cx, headY, headR * 1.05);
+  hgrad.addColorStop(0, tint(skin, 1.10));
+  hgrad.addColorStop(1, tint(skin, 0.82));
+  g.fillStyle = hgrad;
   g.beginPath(); g.arc(cx, headY, headR, 0, Math.PI * 2); g.fill();
   g.fillStyle = hair;
   g.beginPath();
@@ -2009,17 +2857,21 @@ function ctDrawWoman(g, o, opts) {
 const CartoonSkin = {
   name: 'cartoon',
 
-  // Walk-cycle pose: bigger swing + bounce when running; subtle idle breathing.
+  // Walk-cycle pose: sin^2 bounce instead of |sin| — the cusp of |sin| made the
+  // gait feel bouncy/clumsy; sin^2 is smooth at both extremes so the body rises
+  // and falls fluidly. Slightly tighter leg swing and a small purposeful forward
+  // lean while walking; bigger stride and lean when running.
   animateMovement(o) {
     const moving = !!o.moving;
     const running = !!o.running;
     const amp = moving ? (running ? 1.45 : 1.0) : 0;
+    const s = Math.sin(o.walkPhase);
     return {
       bob: moving
-        ? Math.abs(Math.sin(o.walkPhase)) * (running ? 3.2 : 2.1)
+        ? s * s * (running ? 2.5 : 1.6)
         : Math.sin((o.time || 0) * 0.003) * 0.7,
-      swing: Math.sin(o.walkPhase) * 0.55 * amp,
-      lean: running ? 0.10 : 0,
+      swing: s * (running ? 0.62 : 0.45),
+      lean: running ? 0.10 : (moving ? 0.018 : 0),
       amp: amp
     };
   },
@@ -2087,6 +2939,7 @@ const CartoonSkin = {
         facing: 1, moving: true, bag: true, time: o.time
       });
     } else if (type === 'ant') {
+      softShadow(g, sx + w / 2, sy + h, w * 0.45, 0.2);
       // Sideways ant: body parallel to the ground, head toward the facing
       // direction, six animated legs, twitching antennae and a little eye.
       // Anchored to the bottom of the box so it walks ON the ground.
@@ -2173,12 +3026,7 @@ const CartoonSkin = {
         g.textAlign = 'center';
         g.fillText('T', sx + w/2, sy2 + h - 5);
       } else {
-        g.fillStyle = '#d4a017';
-        rectRR(g, sx + w/2 - 6, sy2 + 8, 12, h - 8, 3);
-        g.fillStyle = '#8B4513';
-        rectRR(g, sx + w/2 - 4, sy2, 8, 10, 2);
-        g.fillStyle = '#fff';
-        g.fillRect(sx + w/2 - 5, sy2 + 15, 10, 8);
+        drawWhiskeyBottleSprite(g, sx + w / 2, sy2, w, h);
       }
       const wingFlap = Math.sin(o.time * 0.02 + seed * 10) * 6;
       g.fillStyle = 'rgba(255,255,255,0.55)';
@@ -2188,11 +3036,15 @@ const CartoonSkin = {
       const isRobot = seed < 0.5;
       if (isRobot) {
         // Cartoon robot: rounded metal body, screen face, blinking antenna light
+        softShadow(g, sx + w / 2, sy + h, w * 0.5, 0.22);
         const bob = Math.abs(Math.sin(phase)) * 1.2;
         const cx = sx + w / 2;
         rectLimb(g, cx - 6, sy + h - 10 + bob, 9, 5, '#4a5568', Math.sin(phase + Math.PI) * 0.4, '#2d3436');
         rectLimb(g, cx + 6, sy + h - 10 + bob, 9, 5, '#4a5568', Math.sin(phase) * 0.4, '#2d3436');
-        g.fillStyle = '#636e72';
+        const rgrad = g.createLinearGradient(0, sy + 12 + bob, 0, sy + h - 10 + bob);
+        rgrad.addColorStop(0, tint('#636e72', 1.15));
+        rgrad.addColorStop(1, tint('#636e72', 0.75));
+        g.fillStyle = rgrad;
         rectRR(g, sx + 4, sy + 12 + bob, w - 8, h - 22, 6);
         g.fillStyle = '#dfe6e9';
         rectRR(g, sx + 8, sy + 17 + bob, w - 16, 10, 4);
@@ -2382,6 +3234,7 @@ function vsAnt(g, x, y, w, h, color, facing, phase) {
 }
 
 function vsRobot(g, x, y, w, h, walkPhase) {
+  softShadow(g, x + w / 2, y + h, w * 0.5, 0.22);
   const swing = Math.sin(walkPhase || 0) * 3;
   vsStroke(g, x + w * 0.25, y + h * 0.72, x + w * 0.2 - swing, y + h, 6, '#8d99b5');
   vsStroke(g, x + w * 0.75, y + h * 0.72, x + w * 0.8 + swing, y + h, 6, '#8d99b5');
@@ -2408,14 +3261,6 @@ function vsChocolateBar(g, x, y, w, h, label) {
   g.font = 'bold 9px Arial';
   g.textAlign = 'center';
   g.fillText(label || 'TOBLERONE', x + w / 2, y + h + 12);
-}
-
-function vsBottle(g, x, y, w, h, color) {
-  g.fillStyle = color;
-  rectRR(g, x + w * 0.25, y + h * 0.25, w * 0.5, h * 0.75, 5);
-  g.fillRect(x + w * 0.4, y, w * 0.2, h * 0.3);
-  g.fillStyle = 'rgba(255,255,255,0.35)';
-  g.fillRect(x + w * 0.3, y + h * 0.45, w * 0.12, h * 0.3);
 }
 
 const VectorSkin = {
@@ -2512,7 +3357,7 @@ const VectorSkin = {
       if (seed < 0.5) {
         vsChocolateBar(g, sx, sy, w, h, 'TOBLERONE');
       } else {
-        vsBottle(g, sx, sy, w, h, '#d4a017');
+        drawWhiskeyBottleSprite(g, sx + w / 2, sy, w, h);
       }
     } else if (type === 'serverEnemy') {
       if (seed < 0.5) {
@@ -2600,15 +3445,21 @@ function drawEnemy(charIdx, cam, enemy, time) {
   const sy = enemy.y - cam.y;
   if (sx + enemy.w < -50 || sx > W + 50) return;
 
+  // Airborne enemies keep a faint shadow on the ground below them so their
+  // height above the surface reads clearly
+  if (enemy.type === 'flying') {
+    softShadow(ctx, sx + enemy.w / 2, groundY() - cam.y, enemy.w * 0.5, 0.15);
+  }
+
   const skin = getCharacterSkin();
   if (enemy.dying) {
-    // Fast, obvious vanish over 300ms (fade + shrink + spin) so a dying enemy
-    // never looks like a live target that simply cannot be shot
-    const d = skin.animateDeath({ kind: 'enemy', timer: enemy.dieTimer, maxTime: 300 });
+    // Normal deaths vanish fast (300ms); launched (run-over) enemies stay airborne
+    // up to 1600ms, so their fade matches the flight
+    const d = skin.animateDeath({ kind: 'enemy', timer: enemy.dieTimer, maxTime: enemy.launched ? 1600 : 300 });
     ctx.save();
     ctx.globalAlpha = d.alpha;
     ctx.translate(sx + enemy.w / 2, sy + enemy.h / 2);
-    ctx.rotate(d.rotate);
+    ctx.rotate(d.rotate + (enemy.lrot || 0));
     ctx.scale(d.scale, d.scale);
     ctx.translate(-(sx + enemy.w / 2), -(sy + enemy.h / 2));
   }
@@ -2620,6 +3471,20 @@ function drawEnemy(charIdx, cam, enemy, time) {
   });
 
   if (enemy.dying) ctx.restore();
+  if (enemy.dying && enemy.launched && enemy.scream) {
+    // Screaming while airborne: the cry fades out with the flight
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, 1 - enemy.dieTimer / 1600);
+    ctx.font = 'bold 15px Arial';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillStyle = '#ffffff';
+    const stx = sx + enemy.w / 2, sty = sy - 8;
+    ctx.strokeText(enemy.scream, stx, sty);
+    ctx.fillText(enemy.scream, stx, sty);
+    ctx.restore();
+  }
 }
 
 function drawProjectile(proj, cam) {
@@ -2632,6 +3497,62 @@ function drawProjectile(proj, cam) {
 function drawEnemyProjectile(proj, cam) {
   const sx = proj.x - cam.x;
   const sy = proj.y - cam.y;
+  // Phase-2 themed shots: elongated laser beams or themed icons
+  if (proj.beam) {
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate(Math.atan2(proj.vy, proj.vx));
+    ctx.fillStyle = 'rgba(233,69,96,0.35)';
+    rr(-16, -5, 32, 10, 5);
+    ctx.fill();
+    ctx.fillStyle = '#ff6b81';
+    rr(-14, -3, 28, 6, 3);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+  if (proj.icon) {
+    // Themed volley sprites are painted as fully opaque shapes/images. Emoji
+    // glyphs are never used here: depending on the font fallback they can
+    // render hollow or faint, which made the boss volleys look transparent.
+    ctx.save();
+    ctx.globalAlpha = 1; // zero transparency, same as every other projectile
+    if (proj.icon === 'csiga') {
+      const img = targetImgs[0];
+      if (img && img.complete && img.naturalWidth > 0) {
+        const s = Math.max(proj.w, proj.h) + 6;
+        ctx.drawImage(img, sx - s / 2, sy - s / 2, s, s);
+      } else {
+        // Fallback snail drawn with shapes so the volley never depends on assets
+        ctx.fillStyle = '#8B4513';
+        ctx.beginPath(); ctx.arc(sx, sy, 7, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#228B22';
+        ctx.beginPath(); ctx.arc(sx + 5, sy - 3, 4, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#8B4513'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(sx - 5, sy + 4); ctx.lineTo(sx - 9, sy + 6); ctx.stroke();
+      }
+    } else if (proj.icon === 'heart') {
+      ctx.fillStyle = '#ffd700';
+      ctx.beginPath();
+      ctx.moveTo(sx, sy + 7);
+      ctx.bezierCurveTo(sx - 11, sy - 3, sx - 5, sy - 11, sx, sy - 4);
+      ctx.bezierCurveTo(sx + 5, sy - 11, sx + 11, sy - 3, sx, sy + 7);
+      ctx.fill();
+      ctx.strokeStyle = '#e67e22'; ctx.lineWidth = 1.5;
+      ctx.stroke();
+    } else if (proj.icon === 'note') {
+      ctx.fillStyle = '#27ae60';
+      ctx.fillRect(sx - 9, sy - 6, 18, 12);
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
+      ctx.strokeRect(sx - 6.5, sy - 3.5, 13, 7);
+    } else {
+      // Unknown key: opaque disc so the projectile stays fully visible
+      ctx.fillStyle = '#e94560';
+      ctx.beginPath(); ctx.arc(sx, sy, 7, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
   // Motion trail
   const tmag = Math.sqrt(proj.vx * proj.vx + proj.vy * proj.vy) || 1;
   ctx.strokeStyle = 'rgba(233,69,96,0.35)';
@@ -2673,6 +3594,16 @@ const BOSS_SPEECH = [
   "We own your LLM! You'll never be able to access it!" // Sanyi
 ];
 
+// Shouted when the boss drops to 50% energy and switches to its phase-2 pattern
+const BOSS_PHASE2_SPEECH = [
+  'Csiga volleys! Take that!',                 // Adriano
+  'Pesticide cloud! Choke on it!',             // Pali
+  'Hearts and flowers! No escape!',            // Attis
+  'Wrench storm! Hold still!',                 // Gyurka
+  'Rain of gold! Go on, pick it up!',          // Miki
+  'LASER GRID ENGAGED!'                        // Sanyi
+];
+
 // Camera x during the fight: pinned so the goal (plus a small margin) stays on
 // screen at any window width -- never past the level's right edge.
 function bossPinX(lvl) {
@@ -2692,6 +3623,15 @@ function bossArena(state) {
   };
 }
 
+// When the boss dies, every shot already in the air becomes harmless: the volleys
+// pop out of existence so the victory lap is never cheapened by leftover fire.
+function defuseEnemyShots(state) {
+  for (const proj of state.enemyProjectiles) {
+    spawnBurst(proj.x + proj.w / 2, proj.y + proj.h / 2, '#95afc0', 4);
+  }
+  state.enemyProjectiles.length = 0;
+}
+
 function startBossFight(state, charIdx) {
   const boss = state.boss;
   const diff = DIFFICULTY_CONFIG[difficulty];
@@ -2702,9 +3642,16 @@ function startBossFight(state, charIdx) {
   boss.dying = false;
   boss.dieTimer = 0;
   boss.entering = true;
+  boss.stompAcc = 0;
+  sfxStomp(); // the march-in begins with a heavy stomp
   boss.wpIndex = 0;
   boss.pauseUntil = 0;
   boss.shootTimer = 1400; // short breather before the first volley
+  boss.phase2 = false;
+  boss.summonTimer = 6000; // first minion wave arrives after 6s
+  boss.chargeState = 'idle';
+  boss.chargeTimer = 6000; // first charge telegraph after 6s of patrolling
+  boss.chargeTx = 0; boss.chargeTy = 0; boss.chargeDx = 0; boss.chargeDy = 0;
   boss.speechText = '';
   boss.speechUntil = 0;
   boss.walkPhase = 0;
@@ -2720,6 +3667,89 @@ function startBossFight(state, charIdx) {
   }
   spawnBurst(boss.x - 20, boss.y + boss.h / 2, '#ffd700', 12);
   startHints(); // swap the hint bar over to boss-fight messages immediately
+}
+
+// Phase-2 attack patterns — one distinct behaviour per character, triggered at
+// 50% boss energy. All projectiles still travel independently after launch.
+function bossPhase2Volley(state, charIdx, diff) {
+  const boss = state.boss;
+  const p = state.player;
+  const pcx = p.x + p.w / 2, pcy = p.y + p.h / 2;
+  const bx = boss.x + boss.w / 2, by = boss.y + boss.h / 2;
+  const aim = Math.atan2(pcy - by, pcx - bx);
+  const spd = diff.projSpeed;
+  const shoot = (x, y, ang, speed, w, h, extra) => {
+    state.enemyProjectiles.push(Object.assign({
+      x, y,
+      vx: Math.cos(ang) * speed,
+      vy: Math.sin(ang) * speed,
+      w, h,
+      bossShot: true
+    }, extra || {}));
+  };
+  switch (charIdx) {
+    case 0: // Adriano: arc of csiga volleys
+      for (let i = 0; i < 6; i++) shoot(bx, by, aim + (i - 2.5) * 0.18, spd * 0.85, 16, 16, { icon: 'csiga' });
+      break;
+    case 1: // Pali: dense pesticide cloud
+      for (let i = 0; i < 5; i++) shoot(bx, by, aim + (Math.random() - 0.5) * 0.55, spd * 0.95, 12, 12);
+      break;
+    case 2: // Attis: fan of hearts
+      for (let i = 0; i < 5; i++) shoot(bx, by, aim + (i - 2) * 0.24, spd * 0.8, 14, 14, { icon: 'heart' });
+      break;
+    case 3: // Gyurka: heavy wrench storm
+      for (let i = 0; i < 3; i++) shoot(bx, by, aim + (i - 1) * 0.16, spd * 1.15, 16, 10);
+      break;
+    case 4: { // Miki: rain of banknotes falling from above the arena
+      for (let i = 0; i < 5; i++) {
+        const rx = state.camera.x + 40 + Math.random() * Math.max(60, W - 80);
+        shoot(rx, boss.y - 30 - Math.random() * 40, Math.PI / 2 + (Math.random() - 0.5) * 0.15, spd * 0.9, 14, 10, { icon: 'note' });
+      }
+      break;
+    }
+    case 5: { // Sanyi: laser grid — two horizontal beams plus one from above
+      const arena = bossArena(state);
+      shoot(arena.left - 20, pcy, 0, spd * 1.25, 26, 6, { beam: true });
+      shoot(arena.right + boss.w + 20, pcy, Math.PI, spd * 1.25, 26, 6, { beam: true });
+      shoot(pcx, arena.top - 16, Math.PI / 2, spd * 1.25, 6, 26, { beam: true });
+      break;
+    }
+  }
+}
+
+// A summoned minion: a regular stage enemy marching into the boss arena from
+// one side of the pinned view. It behaves like any enemy (blocks, shoots) and
+// can be farmed for score, but it never respawns on its own.
+function summonMinion(state, charIdx) {
+  const lvl = LEVELS[charIdx];
+  const fromLeft = Math.random() < 0.5;
+  const bandTop = groundY() - ENEMY_H;
+  const bandBottom = H - 12 - ENEMY_H;
+  const mx = fromLeft ? state.camera.x - 30 : state.camera.x + W + 30;
+  const my = bandTop + Math.random() * Math.max(0, bandBottom - bandTop);
+  state.enemies.push({
+    x: mx,
+    y: my,
+    w: ENEMY_W, h: ENEMY_H,
+    type: lvl.enemyType,
+    alive: true,
+    dying: false,
+    dieTimer: 0,
+    respawnTimer: Infinity, // minions do not respawn
+    shootTimer: 1200 + Math.random() * 1500,
+    vx: (fromLeft ? 1 : -1) * 0.8,
+    vy: (Math.random() - 0.5) * 0.8,
+    facing: fromLeft ? 1 : -1,
+    scared: 0,
+    stunUntil: 0,
+    blockAI: Math.random() < 0.5,
+    toHouse: charIdx === 1 && Math.random() < 0.4,
+    frame: 0,
+    seed: Math.random(),
+    walkPhase: Math.random() * Math.PI * 2,
+    minion: true
+  });
+  spawnBurst(mx + 21, my + 27, '#e94560', 8);
 }
 
 function updateBoss(state, charIdx, dt, time) {
@@ -2738,6 +3768,18 @@ function updateBoss(state, charIdx, dt, time) {
   }
   if (!boss.active) return;
 
+  // Phase 2: at half energy the boss changes behaviour — a per-character attack
+  // pattern kicks in, the march gets faster, and a speech cue announces it.
+  if (!boss.phase2 && boss.hp > 0 && boss.hp <= Math.ceil(boss.maxHp / 2)) {
+    boss.phase2 = true;
+    sfxPhase2();
+    boss.speechText = BOSS_PHASE2_SPEECH[charIdx] || 'ENRAGED!';
+    boss.speechUntil = state.clock + BOSS_SPEECH_MS;
+    boss.shootTimer = Math.max(boss.shootTimer, 800); // brief breather so the cue reads
+    spawnBurst(boss.x + boss.w / 2, boss.y + boss.h / 2, '#e94560', 20);
+    spawnFloatText(boss.x + boss.w / 2, boss.y - 24, 'PHASE 2!', 1200, '#e94560');
+  }
+
   // Death animation, then the fight is over and the goal is reachable
   if (boss.dying) {
     boss.dieTimer += dt;
@@ -2745,6 +3787,10 @@ function updateBoss(state, charIdx, dt, time) {
       boss.dying = false;
       boss.active = false;
       boss.defeated = true;
+      // Summoned minions leave the arena together with their boss
+      for (const e of state.enemies) {
+        if (e.alive && !e.dying) e.leaving = true;
+      }
       spawnBurst(boss.x + boss.w / 2, boss.y + boss.h / 2, '#ffd700', 26);
     }
     return;
@@ -2756,13 +3802,74 @@ function updateBoss(state, charIdx, dt, time) {
   const arenaL = arena.left;
   const arenaR = arena.right;
 
-  // Movement: entering march to the right side, then corner-to-corner patrol
+  const eox = boss.x, eoy = boss.y; // snapshot before charge/patrol movement
+
+  // --- Telegraphed charge attack -----------------------------------------
+  // The boss winds up with a visible tell (trembling body, red "!", tightening
+  // glow), then commits to a lunge at the player's position locked at the end
+  // of the wind-up. Contact still kills, but the tell makes it fair.
+  let charging = false;
+  if (!boss.entering && !boss.dying) {
+    if (boss.chargeState === 'idle') {
+      boss.chargeTimer -= dt;
+      if (boss.chargeTimer <= 0) {
+        boss.chargeState = 'wind';
+        boss.chargeTimer = boss.phase2 ? 600 : 850;
+      }
+    } else {
+      charging = true;
+      boss.chargeTimer -= dt;
+      if (boss.chargeState === 'wind') {
+        if (boss.chargeTimer <= 0) {
+          // Commit: lock the lunge line at the player's current position
+          boss.chargeTx = p.x + p.w / 2;
+          boss.chargeTy = p.y + p.h / 2;
+          const ddx = boss.chargeTx - (boss.x + boss.w / 2);
+          const ddy = boss.chargeTy - (boss.y + boss.h / 2);
+          const dd = Math.max(1, Math.sqrt(ddx * ddx + ddy * ddy));
+          boss.chargeDx = ddx / dd;
+          boss.chargeDy = ddy / dd;
+          boss.chargeState = 'lunge';
+          boss.chargeTimer = boss.phase2 ? 700 : 600;
+          spawnBurst(boss.x + boss.w / 2, boss.y + boss.h / 2, '#e94560', 10);
+        }
+      } else if (boss.chargeState === 'lunge') {
+        const speed = boss.phase2 ? 7.5 : 6.2;
+        const bcx = boss.x + boss.w / 2, bcy = boss.y + boss.h / 2;
+        const dx = boss.chargeTx - bcx, dy = boss.chargeTy - bcy;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        if (d > speed && boss.chargeTimer > 0) {
+          boss.x += (dx / d) * speed;
+          boss.y += (dy / d) * speed;
+        }
+        if (boss.chargeTimer <= 0) {
+          boss.chargeState = 'recover';
+          boss.chargeTimer = 450;
+        }
+      } else { // recover
+        if (boss.chargeTimer <= 0) {
+          boss.chargeState = 'idle';
+          boss.chargeTimer = (boss.phase2 ? 4500 : 7000) + Math.random() * 3000;
+        }
+      }
+    }
+  }
+
+  // Movement: entering march to the right side, then corner-to-corner patrol.
+  // While a charge runs, the charge logic above moves the boss instead.
   let tx, ty;
-  if (boss.entering) {
+  if (charging) {
+    tx = boss.x; ty = boss.y;
+  } else if (boss.entering) {
+    // Heavy footfalls rumble the whole march-in (louder and longer than one thud)
+    boss.stompAcc += dt;
+    if (boss.stompAcc >= 450) { boss.stompAcc = 0; sfxStomp(); }
     tx = arenaR;
     ty = bandTop + (bandBottom - bandTop) * 0.35;
     if (Math.abs(boss.x - tx) < 6 && Math.abs(boss.y - ty) < 6) {
       boss.entering = false;
+      sfxStomp(); // arrival thud as the boss plants its feet
+      playSfx('boss_rumble', 0.9); // longer rumbling tail after the last step
       boss.wpIndex = 0;
       boss.pauseUntil = state.clock + BOSS_CORNER_PAUSE;
       // Speech bubble right after the march-in; no volleys until it fades
@@ -2785,12 +3892,11 @@ function updateBoss(state, charIdx, dt, time) {
     }
   }
 
-  const eox = boss.x, eoy = boss.y;
   if (state.clock >= boss.pauseUntil) {
     const dx = tx - boss.x, dy = ty - boss.y;
     const d = Math.sqrt(dx * dx + dy * dy);
     if (d > 1) {
-      const step = Math.min(d, BOSS_SPEED);
+      const step = Math.min(d, boss.phase2 ? BOSS_SPEED * 1.35 : BOSS_SPEED);
       boss.x += (dx / d) * step;
       boss.y += (dy / d) * step;
     }
@@ -2805,20 +3911,40 @@ function updateBoss(state, charIdx, dt, time) {
   // normal maxFiring gate. Volley size scales with difficulty (1 / 2 / 3).
   boss.shootTimer -= dt;
   if (boss.shootTimer <= 0 && !p.dying) {
-    const pcx = p.x + p.w / 2, pcy = p.y + p.h / 2;
-    const bx = boss.x + boss.w / 2, by = boss.y + boss.h / 2;
-    for (let i = 0; i < diff.bossVolley; i++) {
-      const spread = (Math.random() - 0.5) * (0.22 + 0.08 * i);
-      const ang = Math.atan2(pcy - by, pcx - bx) + spread;
-      state.enemyProjectiles.push({
-        x: bx, y: by,
-        vx: Math.cos(ang) * diff.projSpeed,
-        vy: Math.sin(ang) * diff.projSpeed,
-        w: 12, h: 12,
-        bossShot: true
-      });
+    sfxEnemyShoot();
+    if (boss.phase2) {
+      bossPhase2Volley(state, charIdx, diff);
+    } else {
+      const pcx = p.x + p.w / 2, pcy = p.y + p.h / 2;
+      const bx = boss.x + boss.w / 2, by = boss.y + boss.h / 2;
+      for (let i = 0; i < diff.bossVolley; i++) {
+        const spread = (Math.random() - 0.5) * (0.22 + 0.08 * i);
+        const ang = Math.atan2(pcy - by, pcx - bx) + spread;
+        state.enemyProjectiles.push({
+          x: bx, y: by,
+          vx: Math.cos(ang) * diff.projSpeed,
+          vy: Math.sin(ang) * diff.projSpeed,
+          w: 12, h: 12,
+          bossShot: true
+        });
+      }
     }
-    boss.shootTimer = diff.bossFireRate + Math.random() * 300;
+    const rate = boss.phase2 ? diff.bossFireRate * 0.7 : diff.bossFireRate;
+    boss.shootTimer = rate + Math.random() * 300;
+  }
+
+  // Minion summons: every few seconds the boss calls in 1-2 regular enemies
+  // (max 2 alive at once). They can be ignored or farmed for score.
+  if (!boss.entering && !boss.dying) {
+    boss.summonTimer -= dt;
+    if (boss.summonTimer <= 0) {
+      boss.summonTimer = 7000 + Math.random() * 3000;
+      let living = 0;
+      for (const e of state.enemies) if (e.alive && !e.dying && !e.leaving) living++;
+      const want = Math.min(2 - living, Math.random() < 0.4 ? 2 : 1);
+      for (let i = 0; i < want; i++) summonMinion(state, charIdx);
+      if (want > 0) spawnFloatText(boss.x + boss.w / 2, boss.y - 34, 'MINIONS!', 900, '#e94560');
+    }
   }
 
   // Contact: the boss does not block movement, but touching it kills the player
@@ -2826,11 +3952,7 @@ function updateBoss(state, charIdx, dt, time) {
   if (!boss.entering && !p.dying && !p.invincible && state.dodgeInv <= 0 &&
       aabbCheck({ x: boss.x + 6, y: boss.y + 6, w: boss.w - 12, h: boss.h - 12 },
                 { x: p.x, y: p.y, w: p.w, h: p.h })) {
-    p.dying = true;
-    p.dieTimer = 0;
-    p.blinking = true;
-    p.blinkTimer = 0;
-    spawnBurst(p.x + p.w / 2, p.y + p.h / 2, '#e94560', 14);
+    damagePlayer(state);
   }
 }
 
@@ -2879,6 +4001,7 @@ function triggerDodge(state, dx, dy) {
   const p = state.player;
   spawnDust(p.x + p.w / 2, p.y + p.h);
   spawnDust(p.x + p.w / 2 - state.dodgeDx * 16, p.y + p.h - 8);
+  sfxDodge();
   return true;
 }
 
@@ -2921,6 +4044,52 @@ function dodgeDirAgainstThreat(state) {
   return { x: -px, y: -py };
 }
 
+// Central damage gate (hearts system): a hit costs one heart and grants a brief
+// invincibility blink; losing the last heart triggers the full death flow.
+// All future damage hooks (shields, heals, lives) belong here so every damage
+// source goes through one consistent path.
+function damagePlayer(state) {
+  const p = state.player;
+  if (p.dying || p.invincible || state.dodgeInv > 0) return false;
+  // Admin rights: temporary full invincibility — nothing lands while it runs
+  if (p.adminUntil > state.clock) return false;
+  // A landed hit breaks the combo chain (admin rights keep it alive)
+  state.combo = 0;
+  updateComboDisplay();
+  // Shields (csiga shell, hard hat, firewall...) absorb hits before hearts
+  if (p.shield > 0) {
+    p.shield--;
+    sfxShieldHit();
+    updateHeartsDisplay();
+    spawnFloatText(p.x + p.w / 2, p.y - 14, 'SHIELD ABSORBED IT!', 900, '#7ec8e3');
+    spawnBurst(p.x + p.w / 2, p.y + p.h / 2, '#7ec8e3', 12);
+    p.invincible = true;
+    p.invTimer = 800;
+    return false;
+  }
+  p.hearts = Math.max(0, p.hearts - 1);
+  state.stats.hits++;
+  sfxHurt();
+  updateHeartsDisplay();
+  spawnBurst(p.x + p.w / 2, p.y + p.h / 2, '#e94560', 10);
+  if (p.hearts > 0) {
+    // Non-fatal hit: blink through a short invincibility window, stay in place
+    p.invincible = true;
+    p.invTimer = 1500;
+    p.blinking = true;
+    p.blinkTimer = 0;
+    return false;
+  }
+  // Last heart: full death sequence (respawn restores hearts to full)
+  p.dying = true;
+  sfxPlayerDie();
+  p.dieTimer = 0;
+  p.blinking = true;
+  p.blinkTimer = 0;
+  spawnBurst(p.x + p.w / 2, p.y + p.h / 2, '#e94560', 14);
+  return true;
+}
+
 function updatePlayer(state, dt) {
   const p = state.player;
   const lvl = LEVELS[currentChar];
@@ -2928,6 +4097,18 @@ function updatePlayer(state, dt) {
   if (p.dying) {
     p.dieTimer += dt;
     if (p.dieTimer > 1000) {
+      lives--; // arcade lives: every death costs one
+      updateLivesDisplay();
+      if (lives <= 0) {
+        // No lives left: GAME OVER screen with a continue countdown
+        p.dying = false;
+        p.dieTimer = 0;
+        p.blinking = false;
+        p.blinkTimer = 0;
+        resetCharacterControl(state);
+        triggerGameOver(state);
+        return;
+      }
       const boss = state.boss;
       if (boss && boss.spawned && !boss.defeated) {
         // Boss arena: respawn on the LEFT side of the visible area (not the stage
@@ -2937,6 +4118,8 @@ function updatePlayer(state, dt) {
         boss.entering = false;
         boss.wpIndex = 3; // bottom-right corner: the boss walks there
         boss.pauseUntil = 0;
+        boss.chargeState = 'idle';
+        boss.chargeTimer = 6000; // fresh wind-up once it starts walking back
       } else {
         // Reset to start
         p.x = 80;
@@ -2950,6 +4133,9 @@ function updatePlayer(state, dt) {
       p.invincible = true;
       p.invTimer = 3000;
       state.noEnemyFireTimer = 3000;
+      p.hearts = p.maxHearts; // fresh hearts for the new life
+      updateHeartsDisplay();
+      spawnFloatText(p.x + p.w / 2, p.y - 16, 'LIVES LEFT: ' + lives, 1200, '#ffd700');
       // A dodge interrupted by death must not fire after respawn (auto-run bug)
       resetCharacterControl(state);
     }
@@ -2999,14 +4185,21 @@ function updatePlayer(state, dt) {
 
   if (p.blinking) {
     p.blinkTimer += dt;
-    if (p.blinkTimer > 500) { p.blinking = false; p.blinkTimer = 0; }
+    if (p.dying) {
+      if (p.blinkTimer > 500) { p.blinking = false; p.blinkTimer = 0; }
+    } else if (!p.invincible || p.invTimer <= 0) {
+      // Non-fatal heart hit: keep blinking until the invincibility window ends
+      p.blinking = false; p.blinkTimer = 0;
+    }
   }
 
   const running = !!(keys['ShiftLeft'] || keys['ShiftRight']);
   // Movement speed scales with difficulty: expert walks at the old run pace,
   // and Shift-running is faster still (see runSpeed in DIFFICULTY_CONFIG).
   const diffCfg = DIFFICULTY_CONFIG[difficulty] || DIFFICULTY_CONFIG.beginner;
-  const speed = running ? diffCfg.runSpeed : diffCfg.walkSpeed;
+  // Espresso power-up: 1.5x movement while its timer is running
+  const speedMul = p.speedUntil > state.clock ? 1.5 : 1;
+  const speed = (running ? diffCfg.runSpeed : diffCfg.walkSpeed) * speedMul;
   let mx = 0, my = 0;
   if (keys['ArrowLeft'] || keys['KeyA'] || touchState.left) mx -= 1;
   if (keys['ArrowRight'] || keys['KeyD'] || touchState.right) mx += 1;
@@ -3042,6 +4235,21 @@ function updatePlayer(state, dt) {
       if (dot < Math.cos(PANIC_MIN_ANGLE)) {
         const dd = dodgeDirAgainstThreat(state);
         if (dd) triggerDodge(state, dd.x, dd.y);
+      }
+    }
+  }
+
+  // Explicit dodge roll (G key or touch button): dash along the held direction;
+  // with no direction held, slip perpendicular away from the nearest incoming
+  // shot, or backwards along the aim when there is no threat.
+  if (state.dodgeQueued) {
+    state.dodgeQueued = false;
+    if (!p.dying && state.dodgeCooldown <= 0 && state.dodgeTimer <= 0) {
+      const ql = Math.sqrt(dirX * dirX + dirY * dirY);
+      let dd = ql > 0.01 ? { x: dirX / ql, y: dirY / ql } : dodgeDirAgainstThreat(state);
+      if (!dd) dd = { x: -(p.aimX || 1), y: -(p.aimY || 0) };
+      if (triggerDodge(state, dd.x, dd.y)) {
+        spawnFloatText(p.x + p.w / 2, p.y - 14, 'ROLL!', 700, '#7ec8e3');
       }
     }
   }
@@ -3122,6 +4330,10 @@ function updateEnemies(state, charIdx, dt, time) {
   let firingCount = state.shotTimes.length;
 
   const bossFight = !!(state.boss && state.boss.spawned);
+  // Ant bait: while active, every enemy forgets its mission and wanders
+  const baited = state.baitUntil > state.clock;
+  // Sunglasses power-up: enemies stand comically frozen mid-stride
+  const frozen = state.freezeUntil > state.clock;
 
   for (const e of state.enemies) {
     // Boss fight started: regular enemies march off to the right and stay gone
@@ -3149,11 +4361,35 @@ function updateEnemies(state, charIdx, dt, time) {
     }
     if (e.dying) {
       e.dieTimer += dt;
-      if (e.dieTimer > 300) {
+      if (e.launched) {
+        // Run over by the ally: tumble through the air until off-screen or spent
+        e.x += e.lvx * dt;
+        e.y += e.lvy * dt;
+        e.lvy += 0.0016 * dt;
+        e.lrot += e.lspin * dt;
+        if (e.x + e.w < state.camera.x - 80 || e.x > state.camera.x + W + 80 ||
+            e.y > H + 60 || e.dieTimer > 1600) {
+          e.alive = false;
+          e.dying = false;
+          e.launched = false;
+          e.respawnTimer = 3000;
+        }
+      } else if (e.dieTimer > 300) {
         e.alive = false;
         e.dying = false;
         e.respawnTimer = 3000;
       }
+      continue;
+    }
+
+    if (frozen) {
+      // Comically frozen: no movement, no shooting, dizzy stars overhead
+      e.walkPhase *= 0.8;
+      continue;
+    }
+    // Györgyi's summon sweep: enemies near her car stand stunned
+    if (e.stunUntil > 0 && e.stunUntil > state.clock) {
+      e.walkPhase *= 0.8;
       continue;
     }
 
@@ -3174,7 +4410,7 @@ function updateEnemies(state, charIdx, dt, time) {
       e.x += (fdx / fd) * 3.4;
       e.y += (fdy / fd) * 3.4;
       if (Math.random() < 0.2) spawnDust(e.x + e.w / 2, e.y + e.h);
-    } else if (e.toHouse) {
+    } else if (e.toHouse && !baited) {
       // Ants converging on the house (target column), mid-band
       const t = state.target;
       const tx = t.x + t.w / 2;
@@ -3183,7 +4419,7 @@ function updateEnemies(state, charIdx, dt, time) {
       const dy = tcy - (e.y + e.h / 2);
       if (Math.abs(dx) > 30) e.x += Math.sign(dx) * 1.5;
       if (Math.abs(dy) > 20) e.y += Math.sign(dy) * 1.2;
-    } else if (e.blockAI) {
+    } else if (e.blockAI && !baited) {
       // Chase the player in 2D
       const dx = (p.x + p.w / 2) - (e.x + e.w / 2);
       const dy = (p.y + p.h / 2) - (e.y + e.h / 2);
@@ -3194,6 +4430,7 @@ function updateEnemies(state, charIdx, dt, time) {
       }
     } else {
       // Patrol: drift in x and y, bouncing off the band and viewport edges
+      // (also the fallback while baited -- bait makes enemies forget everything)
       e.x += e.vx;
       if (e.x < state.camera.x - 100 || e.x > state.camera.x + W + 100) e.vx *= -1;
       e.y += e.vy;
@@ -3216,7 +4453,7 @@ function updateEnemies(state, charIdx, dt, time) {
     else e.walkPhase *= 0.85;
 
     // Shooting (scared enemies cannot fire)
-    if (e.scared <= 0 && state.noEnemyFireTimer <= 0) {
+    if (!baited && e.scared <= 0 && state.noEnemyFireTimer <= 0) {
       e.shootTimer -= dt;
       if (e.shootTimer <= 0) {
         // Check if we can fire (max firing limit)
@@ -3237,6 +4474,7 @@ function updateEnemies(state, charIdx, dt, time) {
             });
             firingCount++;
             state.shotTimes.push(nowMs);
+            sfxEnemyShoot();
           }
         }
         e.shootTimer = diff.enemyFireRate + Math.random() * 1000;
@@ -3274,10 +4512,126 @@ function updateEnemies(state, charIdx, dt, time) {
 }
 
 // --- Györgyi Rescue (Attis) ---
+// Summon the scene ally (H key / ally button): her car races across the screen
+// stunning every enemy it passes. Long cooldown. Works for any character.
+function summonAlly(state) {
+  const g = state.gyorgyi;
+  if (!g || g.active || g.cooldown > 0) return false;
+  g.active = true;
+  g.summoned = true;
+  g.timer = 4000;
+  g.x = state.camera.x - 160;
+  g.wheel = 0;
+  g.bossShots = 0;
+  startCarEngine();
+  const p = state.player;
+  spawnFloatText(p.x + p.w / 2, p.y - 22, allyName() + ' IS COMING!', 1300, '#ffd700');
+  return true;
+}
+
+const ALLY_SCREAMS = ['Aaaaa...', 'Aaaaa!!', 'Hyaaa!', 'Teefd!'];
+
+// The ally's car runs an enemy over: it goes airborne, spins and screams while
+// it flies out of the viewport, then counts as a kill (respawns per normal rules).
+function launchEnemy(state, e, dir) {
+  e.dying = true;
+  e.dieTimer = 0;
+  e.launched = true;
+  e.lvx = dir * (0.45 + Math.random() * 0.3);
+  e.lvy = -(0.35 + Math.random() * 0.25);
+  e.lrot = 0;
+  e.lspin = (Math.random() < 0.5 ? -1 : 1) * (0.008 + Math.random() * 0.008);
+  e.scream = ALLY_SCREAMS[(Math.random() * ALLY_SCREAMS.length) | 0];
+  sfxScream();
+  registerKill(state, 1);
+  spawnBurst(e.x + e.w / 2, e.y + e.h / 2, '#e94560', 12);
+}
+
+// The ally also fires at the nearest living enemy while she drives, so her pass
+// clears a lane instead of only stunning. Boosted (power-up) shots fire twice as
+// fast and carry the allyBoost flag so they can chip the boss for double damage.
+function allyShoot(state, charIdx, g) {
+  // Ally gunfire is a helper, not a carry: while the boss fight is on she gets
+  // only ALLY_BOSS_SHOT_CAP shots per summon, so the player still does the fight.
+  const bNow = state.boss;
+  const bossFight = !!bNow && bNow.spawned && bNow.active && !bNow.entering && !bNow.dying && !bNow.defeated;
+  if (bossFight && g.bossShots >= ALLY_BOSS_SHOT_CAP) return;
+  const boosted = g.boostUntil > state.clock;
+  const interval = boosted ? 210 : 420;
+  if (g.lastShot && state.clock - g.lastShot < interval) return;
+  let best = null, bestD = Infinity;
+  const cx = g.x + 48, cy = groundY() - 55;
+  for (const e of state.enemies) {
+    if (!e.alive || e.dying || e.leaving) continue;
+    const dx = (e.x + e.w / 2) - cx, dy = (e.y + e.h / 2) - cy;
+    const d = Math.sqrt(dx * dx + dy * dy);
+    if (d < 650 && d < bestD) { bestD = d; best = e; }
+  }
+  let tx, ty;
+  if (best) {
+    tx = best.x + best.w / 2; ty = best.y + best.h / 2;
+  } else {
+    // No minion in range: during a boss fight the ally guns target the boss
+    // itself, so the summon still chips the energy bar with no minions alive.
+    const boss = state.boss;
+    if (!boss || !boss.spawned || !boss.active || boss.entering || boss.dying) return;
+    tx = boss.x + boss.w / 2; ty = boss.y + boss.h / 2;
+  }
+  const dx = tx - cx, dy = ty - cy;
+  const d = Math.sqrt(dx * dx + dy * dy) || 1;
+  const c = CHARACTERS[charIdx] || CHARACTERS[0];
+  state.projectiles.push({
+    x: cx, y: cy,
+    vx: (dx / d) * 8, vy: (dy / d) * 8,
+    w: 12, h: 12,
+    type: c.weapon,
+    bits: c.weapon === 'binary' ? (Math.random() > 0.5 ? '10' : '01') : null,
+    ally: true, allyBoost: boosted, hitSet: []
+  });
+  g.lastShot = state.clock;
+  if (bossFight) g.bossShots++;
+  if (!playSfx('ally_shoot')) playTone(boosted ? 620 : 440, 0.05, 'square', 0.1);
+}
+
 function updateGyorgyi(state, charIdx, dt) {
-  if (charIdx !== 2) return;
   const g = state.gyorgyi;
   const p = state.player;
+
+  // Ally recharge ticks down for EVERY character once the summon sweep ends.
+  // (Previously it only decremented inside Attis's auto-rescue branch, so on
+  // every other stage the cooldown never dropped and the button stayed cold.)
+  if (!g.active && g.cooldown > 0) g.cooldown -= dt;
+
+  // Summoned sweep (any character): race across the viewport, running over and stunning enemies
+  if (g.active && g.summoned) {
+    g.timer -= dt;
+    g.x += 13;
+    g.wheel += 1.6;
+    g.y = groundY() - 52;
+    g.dir = 1;
+    // Run over: any enemy the car body touches is launched, screaming, and dies
+    const carRect = { x: g.x - 30, y: groundY() - 70, w: 156, h: 78 };
+    for (const e of state.enemies) {
+      if (!e.alive || e.dying || e.leaving) continue;
+      if (aabbCheck(carRect, { x: e.x, y: e.y, w: e.w, h: e.h })) {
+        launchEnemy(state, e, 1);
+      } else if (Math.abs((e.x + e.w / 2) - (g.x + 45)) < 300) {
+        e.stunUntil = state.clock + ALLY_STUN_MS;
+      }
+    }
+    allyShoot(state, charIdx, g);
+    if (Math.random() < 0.5) spawnDust(g.x + 8, groundY());
+    if (g.timer <= 0 || g.x > state.camera.x + W + 160) {
+      g.active = false;
+      g.summoned = false;
+      g.cooldown = ALLY_COOLDOWN;
+      stopCarEngine();
+    }
+    return;
+  }
+
+  // Attis's automatic rescue drive (his own stage only)
+  if (charIdx !== 2) return;
 
   if (g.active) {
     g.timer -= dt;
@@ -3288,19 +4642,23 @@ function updateGyorgyi(state, charIdx, dt) {
     g.x += step;
     g.wheel += Math.max(0.4, Math.abs(step)) * 0.12;
     g.y = groundY() - 52;
-    // Scare nearby bikini women so they flee
+    if (Math.abs(step) > 0.5) g.dir = step > 0 ? 1 : -1;
+    const carRect = { x: g.x - 30, y: groundY() - 70, w: 156, h: 78 };
+    // Scare nearby bikini women so they flee; run over anything the car touches
     for (const e of state.enemies) {
-      if (!e.alive || e.dying || e.type !== 'bikini') continue;
-      if (Math.abs((e.x + e.w / 2) - (g.x + 45)) < 340) e.scared = 2600;
+      if (!e.alive || e.dying || e.leaving) continue;
+      if (e.type === 'bikini' && Math.abs((e.x + e.w / 2) - (g.x + 45)) < 340) e.scared = 2600;
+      if (aabbCheck(carRect, { x: e.x, y: e.y, w: e.w, h: e.h })) launchEnemy(state, e, g.dir || 1);
     }
+    allyShoot(state, charIdx, g);
     if (Math.random() < 0.35) spawnDust(g.x + 8, groundY());
     if (g.timer <= 0) {
       g.active = false;
       g.cooldown = 6000;
       g.sinceLast = 0;
+      stopCarEngine();
     }
   } else {
-    if (g.cooldown > 0) g.cooldown -= dt;
     g.sinceLast += dt;
     let nearCount = 0, nearestDist = Infinity;
     for (const e of state.enemies) {
@@ -3311,16 +4669,93 @@ function updateGyorgyi(state, charIdx, dt) {
     }
     const triggered = g.cooldown <= 0 && (nearCount >= 2 || nearestDist < 120 || (g.sinceLast > 13000 && nearestDist < 800));
     if (triggered) {
+      g.bossShots = 0;
       g.active = true;
       g.timer = 6000;
       g.x = Math.max(-100, p.x - 750);
       g.y = groundY() - 52;
       g.wheel = 0;
+      startCarEngine();
     }
   }
 }
 
+// Bullet-time: enemy shots crawl during a boss fight so the dodge mechanic
+// shines. The player keeps full speed, so dodging becomes a genuine skill win.
+function bossSlowFactor(state) {
+  const b = state.boss;
+  if (b && b.spawned && b.active && !b.entering && !b.dying && !b.defeated) return 0.55;
+  return 1;
+}
+
 // --- Projectile Update ---
+// --- Melee Backup ---
+// A short-range jab fired whenever the fire input is pressed while projectiles
+// are still recharging: the closest enemy in front of the aim takes a hit, so
+// the player is never helpless between shots. The boss counts as a jab target
+// too (one energy point per swing).
+const MELEE_RANGE = 95;
+const MELEE_COOLDOWN = 550;
+
+function meleeJab(state) {
+  const p = state.player;
+  if (p.dying) return false;
+  const now = Date.now();
+  if (state._lastMelee && now - state._lastMelee < MELEE_COOLDOWN) return false;
+  // Aim: cursor direction with RIGHT mouse, otherwise facing/aim direction
+  let ax = p.aimX || 0, ay = p.aimY || 0;
+  if (ax === 0 && ay === 0) { ax = p.facing || 1; ay = 0; }
+  if (mouse.right && !isMobile) {
+    const cx2 = (mouse.x + state.camera.x) - (p.x + p.w / 2);
+    const cy2 = (mouse.y + state.camera.y) - (p.y + p.h / 2);
+    if (cx2 * cx2 + cy2 * cy2 > 4) { ax = cx2; ay = cy2; }
+  }
+  const al = Math.sqrt(ax * ax + ay * ay) || 1;
+  ax /= al; ay /= al;
+  const pcx = p.x + p.w / 2, pcy = p.y + p.h / 2;
+  // Find the closest target inside the jab arc FIRST. Only commit the jab when
+  // something is actually within reach, so the slash never shows at empty air.
+  let best = null, bestD = Infinity;
+  for (const e of state.enemies) {
+    if (!e.alive || e.dying) continue;
+    const dx = (e.x + e.w / 2) - pcx, dy = (e.y + e.h / 2) - pcy;
+    const d = Math.sqrt(dx * dx + dy * dy);
+    if (d > MELEE_RANGE + Math.max(e.w, e.h) / 2) continue;
+    if (d > 1 && (dx * ax + dy * ay) / d < 0.1) continue; // behind the swing
+    if (d < bestD) { bestD = d; best = e; }
+  }
+  const boss = state.boss;
+  let bossInRange = false;
+  if (boss && boss.spawned && boss.active && !boss.dying && !boss.entering) {
+    const dx = (boss.x + boss.w / 2) - pcx, dy = (boss.y + boss.h / 2) - pcy;
+    const d = Math.sqrt(dx * dx + dy * dy);
+    if (d < MELEE_RANGE + boss.w / 2 && (d < 1 || (dx * ax + dy * ay) / d >= 0.1)) bossInRange = true;
+  }
+  if (!best && !bossInRange) return false; // nothing in reach: no slash, no cooldown
+  // A target is in reach: commit the jab (slash visual, cooldown, damage)
+  state._lastMelee = now;
+  spawnSlash(pcx + ax * 34, pcy + ay * 34, Math.atan2(ay, ax));
+  if (best) {
+    best.dying = true;
+    best.dieTimer = 0;
+    registerKill(state, 1);
+    spawnBurst(best.x + best.w / 2, best.y + best.h / 2, '#ffd700', 10);
+    return true;
+  }
+  // Boss jab: one energy point, only once it has planted its feet
+  boss.hp--;
+  sfxHit();
+  spawnBurst(pcx + ax * 40, pcy + ay * 40, '#ffd700', 8);
+  if (boss.hp <= 0) {
+    boss.dying = true;
+    boss.dieTimer = 0;
+    sfxBossDie();
+    registerKill(state, 1);
+    defuseEnemyShots(state);
+  }
+  return true;
+}
+
 function updateProjectiles(state, dt) {
   const p = state.player;
   const diff = DIFFICULTY_CONFIG[difficulty];
@@ -3330,7 +4765,13 @@ function updateProjectiles(state, dt) {
   // player faces/moves: left, right, up, down or any diagonal. If a live enemy
   // sits in that aimed direction, the shot auto-targets the nearest one (spec).
   if (keys['Space'] || touchState.fire || mouse.right) {
-    if (!state._lastFire || Date.now() - state._lastFire > 350) {
+    // Melee jab has priority when an enemy is within reach — and when it lands,
+    // no projectile fires on that press. With nothing in reach it falls through
+    // to normal shooting, gated by the projectile cooldown.
+    const meleeLanded = meleeJab(state);
+    // Garden hose power-up: rapid fire while its timer runs
+    const fireCooldown = p.rapidUntil > state.clock ? 120 : 350;
+    if (!meleeLanded && (!state._lastFire || Date.now() - state._lastFire > fireCooldown)) {
       let ax = p.aimX || 0;
       let ay = p.aimY || 0;
       if (ax === 0 && ay === 0) { ax = p.facing || 1; ay = 0; }
@@ -3353,16 +4794,40 @@ function updateProjectiles(state, dt) {
       const dist = Math.sqrt(dx * dx + dy * dy) || 1;
       const speed = 8;
       const c = CHARACTERS[currentChar];
-      state.projectiles.push({
-        x: p.x + p.w/2,
-        y: p.y + p.h/2,
-        vx: (dx / dist) * speed,
-        vy: (dy / dist) * speed,
-        w: 12, h: 12,
-        type: c.weapon,
-        bits: c.weapon === 'binary' ? (Math.random() > 0.5 ? '10' : '01') : null
-      });
+      const ps = p.powerShotUntil > state.clock ? 20 : (p.pierceUntil > state.clock ? 18 : 12);
+      const fireOne = (fx, fy, ox, oy) => {
+        const fl = Math.sqrt(fx * fx + fy * fy) || 1;
+        state.projectiles.push({
+          x: p.x + p.w/2 + (ox || 0),
+          y: p.y + p.h/2 + (oy || 0),
+          vx: (fx / fl) * speed,
+          vy: (fy / fl) * speed,
+          w: ps, h: ps,
+          type: c.weapon,
+          bits: c.weapon === 'binary' ? (Math.random() > 0.5 ? '10' : '01') : null,
+          pierce: p.pierceUntil > state.clock,
+          hitSet: []
+        });
+      };
+      if (p.spreadUntil > state.clock) {
+        // Pesticide upgrade: 3-way spray fan (~18 degrees each side) around the aim
+        const baseAng = Math.atan2(dy, dx);
+        for (const off of [-0.32, 0, 0.32]) {
+          fireOne(Math.cos(baseAng + off), Math.sin(baseAng + off));
+        }
+      } else if (p.doubleUntil > state.clock) {
+        // Double shot: two parallel projectiles side by side along the aim
+        const baseAng = Math.atan2(dy, dx);
+        const perpX = Math.cos(baseAng + Math.PI / 2) * 9;
+        const perpY = Math.sin(baseAng + Math.PI / 2) * 9;
+        const ax = Math.cos(baseAng), ay = Math.sin(baseAng);
+        fireOne(ax, ay, perpX, perpY);
+        fireOne(ax, ay, -perpX, -perpY);
+      } else {
+        fireOne(dx, dy);
+      }
       state._lastFire = Date.now();
+      sfxShoot();
     }
   }
 
@@ -3375,31 +4840,50 @@ function updateProjectiles(state, dt) {
     // Check hit boss (multi-hit energy bar)
     let hit = false;
     const boss = state.boss;
-    // The boss is invulnerable while marching in: shots pass straight through it
+    // The boss is invulnerable while marching in: shots pass straight through it.
+    // Every shot counts: player fire, and ally gunfire too (double damage while
+    // the boost power-up is active). The ally car run-over never touches the
+    // boss -- it lives in state.boss, separate from state.enemies.
     if (boss && boss.spawned && boss.active && !boss.dying && !boss.entering &&
         aabbCheck(proj, { x: boss.x, y: boss.y, w: boss.w, h: boss.h })) {
-      boss.hp--;
+      boss.hp -= proj.allyBoost ? 2 : 1;
+      sfxHit();
       hit = true;
       spawnBurst(proj.x, proj.y, '#ffd700', 6);
       if (boss.hp <= 0) {
         boss.dying = true;
         boss.dieTimer = 0;
-        scores[currentChar]++;
-        updateScoreDisplay();
+        sfxBossDie();
+        registerKill(state, 1);
+        defuseEnemyShots(state);
       }
     }
 
     // Check hit enemy
     if (!hit) for (const e of state.enemies) {
       if (!e.alive || e.dying) continue;
+      if (proj.pierce && proj.hitSet.includes(e)) continue; // gold bar already pierced this one
       if (aabbCheck(proj, { x: e.x, y: e.y, w: e.w, h: e.h })) {
         e.dying = true;
         e.dieTimer = 0;
-        scores[currentChar]++;
-        updateScoreDisplay();
+        registerKill(state, 1);
         spawnBurst(e.x + e.w / 2, e.y + e.h / 2, '#ffd700', 10);
-        hit = true;
-        break;
+        if (proj.pierce) proj.hitSet.push(e);
+        if (p.powerShotUntil > state.clock) {
+          // Protein shake: the impact rattles nearby enemies backwards
+          for (const other of state.enemies) {
+            if (!other.alive || other.dying || other === e) continue;
+            const ox2 = (other.x + other.w / 2) - (proj.x + proj.w / 2);
+            const oy2 = (other.y + other.h / 2) - (proj.y + proj.h / 2);
+            const od = Math.sqrt(ox2 * ox2 + oy2 * oy2);
+            if (od < 160 && od > 0.01) {
+              other.x += (ox2 / od) * 30;
+              other.y += (oy2 / od) * 18;
+            }
+          }
+        }
+        if (!proj.pierce) { hit = true; break; }
+        // Gold bar: the note plows through — keep scanning for more victims.
       }
     }
 
@@ -3409,20 +4893,17 @@ function updateProjectiles(state, dt) {
     }
   }
 
-  // Update enemy projectiles
+  // Update enemy projectiles (slowed to bullet-time during boss fights)
+  const bossSlow = bossSlowFactor(state);
   for (let i = state.enemyProjectiles.length - 1; i >= 0; i--) {
     const proj = state.enemyProjectiles[i];
-    proj.x += proj.vx;
-    proj.y += proj.vy;
+    proj.x += proj.vx * bossSlow;
+    proj.y += proj.vy * bossSlow;
 
     // Check hit player — dodge i-frames protect, and the hitbox is slightly forgiving
     if (!p.dying && !p.invincible && state.dodgeInv <= 0 &&
         aabbCheck(proj, { x: p.x + 6, y: p.y + 6, w: p.w - 12, h: p.h - 12 })) {
-      p.dying = true;
-      p.dieTimer = 0;
-      p.blinking = true;
-      p.blinkTimer = 0;
-      spawnBurst(p.x + p.w / 2, p.y + p.h / 2, '#e94560', 14);
+      damagePlayer(state);
       state.enemyProjectiles.splice(i, 1);
       continue;
     }
@@ -3488,14 +4969,29 @@ function findNearestEnemy(state) {
   return nearest;
 }
 
+// --- Star rating helpers ---
+function starString(n) { return '★★★'.slice(0, n) + '☆☆☆'.slice(0, 3 - n); }
+function formatTime(ms) {
+  const s = Math.floor(ms / 1000);
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+
 // --- Mission Completion ---
 function completeMission(charIdx, state) {
   state.missionDone = true;
   completed[charIdx] = true;
+  sfxMission();
+
+  // Per-mission star rating: ★ for completing, ★ for finishing under 2:30,
+  // ★ for taking 2 or fewer hits. Kills are shown in the tab tooltip.
+  const timeMs = state.clock;
+  const stars = 1 + (timeMs <= 150000 ? 1 : 0) + (state.stats.hits <= 2 ? 1 : 0);
+  missionStats[charIdx] = { timeMs, hits: state.stats.hits, kills: state.stats.kills, stars };
+  saveProgress();
 
   // Show notification
   const notif = document.getElementById('mission-notification');
-  notif.textContent = `${CHARACTERS[charIdx].name}'s Mission Completed!`;
+  notif.textContent = `${CHARACTERS[charIdx].name}'s Mission Completed! ${starString(stars)}`;
   notif.classList.remove('hidden');
   setTimeout(() => notif.classList.add('hidden'), 2500);
 
@@ -3522,7 +5018,12 @@ function updateCharacterBar() {
   CHARACTERS.forEach((c, i) => {
     const tab = document.createElement('div');
     tab.className = 'char-tab' + (i === currentChar ? ' active' : '') + (completed[i] ? ' completed' : '');
-    tab.innerHTML = `<span class="tab-icon">${c.icon}</span><span>${c.name}</span>${completed[i] ? '<span class="tab-status">Mission Completed</span>' : ''}`;
+    const ms = missionStats[i];
+    const statusTag = completed[i]
+      ? (ms ? `<span class="tab-status" title="Time ${formatTime(ms.timeMs)} · ${ms.hits} hits · ${ms.kills} kills">Mission Completed <span class="tab-stars">${starString(ms.stars)}</span></span>`
+            : '<span class="tab-status">Mission Completed</span>')
+      : '';
+    tab.innerHTML = `<span class="tab-icon">${c.icon}</span><span>${c.name}</span><span class="tab-key">${i + 1}</span>${relicUnlocked[i] ? '<span class="tab-portrait" title="Golden portrait unlocked!">\u{1F5BC}\u{FE0F}</span>' : ''}${statusTag}`;
     if (!completed[i]) {
       tab.addEventListener('click', () => switchCharacter(i));
     }
@@ -3547,12 +5048,14 @@ function resetCharacterControl(st) {
   st.dodgeDx = 0;
   st.dodgeDy = 0;
   st.dodgeMsgShown = false;
+  st.dodgeQueued = false;
   st.dirWatchX = 0;
   st.dirWatchY = 0;
   st.dirWatchT = 0;
 }
 
 function resetControlState() {
+  stopCarEngine(); // never leave the ally engine looping into menus or a new stage
   for (const st of charGameStates) resetCharacterControl(st);
   for (const k in keys) keys[k] = false;
   touchState.left = false; touchState.right = false;
@@ -3566,20 +5069,90 @@ function resetControlState() {
 
 function switchCharacter(idx) {
   if (completed[idx]) return;
+  // Leaving Adriano's stage counts as a switch: the opening prank is skipped.
+  if (currentChar === 0 && idx !== 0) adrianoPrankArmed = false;
   currentChar = idx;
   resetControlState(); // fresh stage: no inherited run/dodge/keys/mouse state
   particles = [];
   updateCharacterBar();
   updateScoreDisplay();
+  updateHeartsDisplay();
+  updateComboDisplay();
+  updateRelicDisplay();
   startHints();
+  playMusicForChar(idx); // each stage carries its own tune
 }
 
 function updateScoreDisplay() {
   document.getElementById('score-value').textContent = scores[currentChar];
+  // Throttled progress save so score/kill progress survives a refresh
+  const now = Date.now();
+  if (gameState === 'gameplay' && now - saveThrottle > 1000) {
+    saveThrottle = now;
+    saveProgress();
+  }
+}
+
+// Combo counter: consecutive kills without getting hit raise a score multiplier.
+// Every 3 kills in a row bumps the multiplier (max x5); taking a hit resets it.
+function comboMultiplier(combo) {
+  return Math.min(5, 1 + Math.floor(combo / 3));
+}
+
+function updateComboDisplay() {
+  const el = document.getElementById('combo-display');
+  if (!el) return;
+  const st = charGameStates[currentChar];
+  const combo = st ? st.combo : 0;
+  if (combo >= 2) {
+    el.textContent = 'COMBO ' + combo + ' \u00b7 x' + comboMultiplier(combo) + ' points';
+    el.classList.remove('hidden');
+  } else {
+    el.classList.add('hidden');
+  }
+}
+
+function updateRelicDisplay() {
+  const el = document.getElementById('relic-display');
+  if (!el) return;
+  const st = charGameStates[currentChar];
+  const found = st ? st.relicsFound : 0;
+  if (found > 0 && found < 5) {
+    el.textContent = '\u{1F3FA} Relics ' + found + '/5';
+    el.classList.remove('hidden');
+  } else {
+    el.classList.add('hidden');
+  }
+}
+
+function registerKill(state, basePoints) {
+  state.stats.kills++;
+  sfxKill();
+  state.combo++;
+  const mult = comboMultiplier(state.combo);
+  scores[currentChar] += basePoints * mult;
+  updateScoreDisplay();
+  updateComboDisplay();
+  if (state.combo >= 3 && state.combo % 3 === 0) {
+    const p = state.player;
+    spawnFloatText(p.x + p.w / 2, p.y - 26, 'COMBO x' + mult + '!', 1000, '#ff9f43');
+  }
+  return mult;
+}
+
+function updateHeartsDisplay() {
+  const el = document.getElementById('hearts-value');
+  if (!el) return;
+  const st = charGameStates[currentChar];
+  const p = st ? st.player : { hearts: 3, maxHearts: 3 };
+  const full = '\u2665'.repeat(Math.max(0, p.hearts));
+  const empty = '\u2661'.repeat(Math.max(0, (p.maxHearts || 3) - p.hearts));
+  const shieldTag = p.shield > 0 ? ' <span class="hp-shield">\u{1F6E1}' + p.shield + '</span>' : '';
+  el.innerHTML = '<span class="hp-full">' + full + '</span><span class="hp-empty">' + empty + '</span>' + shieldTag;
 }
 
 // --- Hint bar (rotating tips at the bottom of the screen) ---
-const CONTROL_HINT = 'Move: arrows/WASD or hold LEFT mouse button to walk to the cursor. SHIFT = run! Snap the mouse while a shot flies in to DODGE! Fire: SPACE or RIGHT mouse button. Mobile: on-screen buttons. At the end of every stage a BIG boss waits — wear down its energy bar!';
+const CONTROL_HINT = 'Move: arrows/WASD or hold LEFT mouse button to walk to the cursor. SHIFT = run! G = ROLL, H = summon ally (runs over + shoots enemies, long cooldown). Snap the mouse while a shot flies in to auto-DODGE. Fire: SPACE or RIGHT mouse button — cornered? It jabs at point-blank range. Mobile: on-screen buttons. At the end of every stage a BIG boss waits — wear down its energy bar!';
 const CHAR_HINTS = [
   [
     'Adriano is hungry for a csiga — but the Szeged shoppers stand in the way.',
@@ -3678,21 +5251,43 @@ function stopHints() {
 let cheatBuffer = '';
 function setupInput() {
   document.addEventListener('keydown', e => {
+    if ((e.code === 'KeyP' || e.code === 'Escape') && (gameState === 'gameplay' || gameState === 'paused')) {
+      togglePause();
+      e.preventDefault();
+      return;
+    }
     const fresh = !keys[e.code];
     keys[e.code] = true;
     if (fresh) {
       const dirMap = { ArrowLeft:'left', KeyA:'left', ArrowRight:'right', KeyD:'right', ArrowUp:'up', KeyW:'up', ArrowDown:'down', KeyS:'down' };
       const dir = dirMap[e.code];
-      if (dir || e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+      if (e.code === 'KeyM') toggleMute(); // M = master mute: sound effects + music together
+      if (e.code === 'KeyG') { // G = dodge roll (was D, originally Q)
+        const st = charGameStates[currentChar];
+        if (st && gameState === 'gameplay') st.dodgeQueued = true;
+      }
+      if (e.code === 'KeyH') {
+        const st = charGameStates[currentChar];
+        if (st && gameState === 'gameplay') summonAlly(st);
+      }
+      if (dir || e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyG' || e.code === 'KeyH') {
         // Keyboard control just used: hide the mouse indicators immediately.
         // They come back on the next mousemove.
         mouse.lastMoveClock = -1e9;
       }
+      // Runtime theme switch: Ctrl+1 = cartoon, Ctrl+2 = rectangles, Ctrl+3 = vector.
+      // Chrome/Firefox reserve Ctrl+1-8 for tab switching (the page never sees
+      // those presses), so Alt+1/2/3 is wired as a fallback that always arrives.
+      if ((e.ctrlKey || e.altKey) && (e.key === '1' || e.key === '2' || e.key === '3')) {
+        switchThemeSkin(e.key === '1' ? 'cartoon' : (e.key === '2' ? 'rectangles' : 'vector'));
+      } else if (!e.ctrlKey && !e.altKey && e.key >= '1' && e.key <= '6' && gameState === 'gameplay') {
+        // Number keys 1-6 switch to the matching character (never a completed one)
+        const idx = Number(e.key) - 1;
+        if (!completed[idx]) switchCharacter(idx);
+      }
     }
-    // Runtime theme switch: 1 = cartoon, 2 = rectangles, 3 = vector
-    if (e.key === '1') switchThemeSkin('cartoon');
-    else if (e.key === '2') switchThemeSkin('rectangles');
-    else if (e.key === '3') switchThemeSkin('vector');
+    // Arcade continue: Enter or Space resumes after GAME OVER
+    if (gameState === 'gameover' && (e.code === 'Enter' || e.code === 'Space')) continueGame();
     // Secret cheat: typing "end" on the intro screen jumps to the end sequence
     if (gameState === 'intro' && e.key && e.key.length === 1) {
       cheatBuffer = (cheatBuffer + e.key.toLowerCase()).slice(-3);
@@ -3715,6 +5310,30 @@ function setupInput() {
     btn.addEventListener('mousedown', e => { touchState[key] = true; });
     btn.addEventListener('mouseup', e => { touchState[key] = false; });
   });
+
+  // Dodge button: one roll per press (never held/repeating)
+  const dodgeBtn = document.getElementById('btn-dodge');
+  if (dodgeBtn) {
+    const queueDodge = e => {
+      e.preventDefault();
+      const st = charGameStates[currentChar];
+      if (st && gameState === 'gameplay') st.dodgeQueued = true;
+    };
+    dodgeBtn.addEventListener('touchstart', queueDodge);
+    dodgeBtn.addEventListener('mousedown', queueDodge);
+  }
+
+  // Ally button: summon the scene ally, one press per summon
+  const allyBtn = document.getElementById('btn-ally');
+  if (allyBtn) {
+    const pressAlly = e => {
+      e.preventDefault();
+      const st = charGameStates[currentChar];
+      if (st && gameState === 'gameplay') summonAlly(st);
+    };
+    allyBtn.addEventListener('touchstart', pressAlly);
+    allyBtn.addEventListener('mousedown', pressAlly);
+  }
 }
 
 function showTouchControls() {
@@ -3725,6 +5344,135 @@ function showTouchControls() {
 }
 
 // --- Game Loop ---
+// Dodge readiness meter in the HUD: fills back up while the cooldown runs,
+// red while a roll is active.
+// Circular cooldown ring + one-shot ready-flash for an on-screen action button.
+// pct = readiness (0 = just used / recharging, 1 = ready to fire again).
+function updateActionBtn(btn, pct) {
+  if (!btn) return;
+  const ring = btn.querySelector('.cd-ring');
+  const cooling = pct < 1;
+  if (ring) {
+    ring.style.display = 'block';
+    if (cooling) {
+      const deg = Math.round(pct * 360);
+      ring.style.background = 'conic-gradient(#4cd137 0deg, #4cd137 ' + deg + 'deg, rgba(255,255,255,0.12) ' + deg + 'deg, rgba(255,255,255,0.12) 360deg)';
+    } else {
+      // Fully charged: keep a solid green ring so the button reads as usable
+      ring.style.background = 'conic-gradient(#4cd137 0deg, #4cd137 360deg)';
+    }
+  }
+  btn.classList.toggle('cooling', cooling);
+  btn.classList.toggle('ready', !cooling);
+  if (!cooling && !btn._wasReady) {
+    btn.classList.remove('ready-flash');
+    void btn.offsetWidth; // force reflow so the one-shot animation can replay
+    btn.classList.add('ready-flash');
+  }
+  btn._wasReady = !cooling;
+}
+
+function updateDodgeHud(state) {
+  const fill = document.getElementById('dodge-meter-fill');
+  if (!fill) return;
+  const rolling = state.dodgeTimer > 0;
+  const pct = rolling ? 0 : Math.max(0, Math.min(1, 1 - state.dodgeCooldown / DODGE_COOLDOWN));
+  fill.style.width = Math.round(pct * 100) + '%';
+  fill.style.background = rolling ? '#e94560' : (pct >= 1 ? '#4cd137' : '#ff9f43');
+  updateActionBtn(document.getElementById('btn-dodge'), pct);
+  // Ally readiness meter underneath + on-screen ally button ring
+  const allyFill = document.getElementById('ally-meter-fill');
+  const g = state.gyorgyi;
+  if (g) {
+    const apct = g.active ? 0 : Math.max(0, Math.min(1, 1 - g.cooldown / ALLY_COOLDOWN));
+    if (allyFill) {
+      allyFill.style.width = Math.round(apct * 100) + '%';
+      allyFill.style.background = g.active ? '#e94560' : (apct >= 1 ? '#4cd137' : '#ff9f43');
+    }
+    updateActionBtn(document.getElementById('btn-ally'), apct);
+  }
+}
+
+// --- Adriano's opening prank ---------------------------------------------
+// Once per playthrough, right after Adriano's stage begins, a shopper sneaks
+// up beside him and shoots him dead on the spot. The strike is forced through
+// shields/dodge/invincibility so the joke always lands: the spinning death
+// animation plays and he respawns — at the cost of one heart and one life.
+// Fires ONLY at stage start, never when switching back to Adriano.
+const ADRIANO_PRANK_AT_MS = 900;     // when into the stage the shot comes
+const ADRIANO_PRANK_WINDOW_MS = 2400; // later than this, the stage no longer counts as "just started"
+let adrianoPrankArmed = false;
+let adrianoPrankDone = false;
+
+function updateAdrianoPrank(state) {
+  // Pending forced strike: lands when the prank projectile should have hit.
+  // If the shot landed naturally, damagePlayer's dying guard makes it a no-op.
+  if (state.prankStrikeAt > 0) {
+    if (state.clock >= state.prankStrikeAt) {
+      state.prankStrikeAt = 0;
+      forceAdrianoStrike(state);
+    }
+    return;
+  }
+  if (!adrianoPrankArmed) return;
+  if (adrianoPrankDone) { adrianoPrankArmed = false; return; }
+  if (state.clock >= ADRIANO_PRANK_AT_MS) {
+    adrianoPrankArmed = false;
+    adrianoPrankDone = true;
+    fireAdrianoPrank(state);
+  } else if (state.clock > ADRIANO_PRANK_WINDOW_MS) {
+    // The player switched away or the stage has moved on: skip the joke.
+    adrianoPrankArmed = false;
+  }
+}
+
+function fireAdrianoPrank(state) {
+  const p = state.player;
+  if (p.dying) return;
+  const lvl = LEVELS[currentChar];
+  // A shopper appears right next to Adriano, at his height, facing him
+  const ex = Math.min(p.x + 170, lvl.width - ENEMY_W - 40);
+  state.enemies.push({
+    x: ex, y: p.y, w: ENEMY_W, h: ENEMY_H,
+    type: lvl.enemyType, alive: true, dying: false, dieTimer: 0, respawnTimer: 0,
+    shootTimer: 1500 + Math.random() * 2000, vx: 0, vy: 0, facing: -1,
+    scared: 0, stunUntil: 0, blockAI: false, toHouse: false,
+    frame: 0, seed: Math.random(), walkPhase: 0
+  });
+  // Point-blank shot at the player: muzzle flash + real projectile
+  const sx = ex + ENEMY_W / 2, sy = p.y + ENEMY_H / 2;
+  const tx = p.x + p.w / 2, ty = p.y + p.h / 2;
+  const ang = Math.atan2(ty - sy, tx - sx);
+  const spd = 520;
+  state.enemyProjectiles.push({
+    x: sx, y: sy,
+    vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd,
+    w: 10, h: 10
+  });
+  spawnBurst(sx, sy, '#ffd700', 6);
+  sfxEnemyShoot();
+  // One heart left: whatever lands first is the final one. The forced strike
+  // scheduled below makes sure the joke lands even if Adriano moves out of
+  // the shot or dodges.
+  p.hearts = 1;
+  const dist = Math.hypot(tx - sx, ty - sy);
+  state.prankStrikeAt = state.clock + dist / spd + 20;
+}
+
+// Guaranteed landing: forced through shield/dodge/admin/invincibility, so the
+// spinning death sequence always plays (one heart and one life are the price).
+function forceAdrianoStrike(state) {
+  const p = state.player;
+  if (p.dying) return;
+  p.shield = 0;
+  p.invincible = false;
+  p.invTimer = 0;
+  state.dodgeInv = 0;
+  if (p.adminUntil > state.clock) p.adminUntil = 0;
+  p.hearts = 1;
+  damagePlayer(state);
+}
+
 function gameLoop(time) {
   const dt = Math.min(time - lastTime, 50);
   lastTime = time;
@@ -3734,14 +5482,28 @@ function gameLoop(time) {
     const state = charGameStates[currentChar];
     state.clock += dt;
     updatePlayer(state, dt);
+    updateAdrianoPrank(state); // one-shot opening joke on Adriano's stage
     updateEnemies(state, currentChar, dt, time);
     updateProjectiles(state, dt);
+    updatePickup(state, dt);
+    updatePowerups(state, dt);
+    updateTokens(state, dt);
+    updateRelics(state, dt);
+    updateCarAttack(state, dt);
     updateBoss(state, currentChar, dt, time);
     updateCamera(state);
+    updateDodgeHud(state);
     spawnAmbient(state);
     updateParticles(dt);
     render(time);
     drawSkinToast();
+  } else if (gameState === 'paused') {
+    render(time); // frozen scene stays visible behind the overlay
+    drawSkinToast();
+  } else if (gameState === 'gameover') {
+    gameOverCountdown -= dt;
+    updateGameOverCountdown();
+    if (gameOverCountdown <= 0) restartGame();
   } else if (gameState === 'endgame') {
     renderEndgame(time);
     drawSkinToast();
@@ -3780,11 +5542,60 @@ function drawBossBody(cam, time) {
   const boss = state.boss;
   if (!boss || !boss.spawned || boss.defeated) return;
   if (!(boss.active || boss.dying)) return;
+  // Enraged aura: pulsing red glow behind the boss while phase 2 runs
+  if (boss.phase2 && !boss.dying) {
+    const pulse = 0.5 + 0.5 * Math.sin(time * 0.008);
+    const gcx = boss.x - cam.x + boss.w / 2, gcy = boss.y - cam.y + boss.h / 2;
+    ctx.save();
+    ctx.globalAlpha = 0.22 + 0.18 * pulse;
+    const gg = ctx.createRadialGradient(gcx, gcy, 10, gcx, gcy, boss.w);
+    gg.addColorStop(0, '#e94560');
+    gg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = gg;
+    ctx.beginPath();
+    ctx.arc(gcx, gcy, boss.w, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  // Charge wind-up tell: tightening red glow + trembling "!" overhead
+  if (boss.chargeState === 'wind' && !boss.dying) {
+    const wsx = boss.x - cam.x, wsy = boss.y - cam.y;
+    const wcx = wsx + boss.w / 2, wcy = wsy + boss.h / 2;
+    ctx.save();
+    ctx.globalAlpha = 0.3 + 0.25 * Math.sin(time * 0.02);
+    const wg = ctx.createRadialGradient(wcx, wcy, 8, wcx, wcy, boss.w + 24);
+    wg.addColorStop(0, '#e94560');
+    wg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = wg;
+    ctx.beginPath();
+    ctx.arc(wcx, wcy, boss.w + 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#e94560';
+    ctx.font = 'bold 24px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('!', wcx + Math.sin(time * 0.06) * 3, wsy - 26);
+    ctx.restore();
+  }
+  // Lunge speed trail: fading ghosts opposite the charge direction
+  if (boss.chargeState === 'lunge' && !boss.dying) {
+    const lsx = boss.x - cam.x, lsy = boss.y - cam.y;
+    ctx.save();
+    ctx.strokeStyle = '#e94560';
+    ctx.lineWidth = 2;
+    for (let i = 1; i <= 3; i++) {
+      ctx.globalAlpha = 0.28 - i * 0.07;
+      rr(lsx - boss.chargeDx * i * 16, lsy - boss.chargeDy * i * 16, boss.w, boss.h, 12);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
   const bsx = boss.x - cam.x;
   const bsy = boss.y - cam.y;
   if (bsx + boss.w > -60 && bsx < W + 60) {
     const skin = getCharacterSkin();
     ctx.save();
+    if (boss.chargeState === 'wind' && !boss.dying) ctx.translate(Math.sin(time * 0.06) * 3, 0);
     if (boss.dying) {
       const d = skin.animateDeath({ kind: 'boss', timer: boss.dieTimer, maxTime: BOSS_DEATH_MS });
       ctx.globalAlpha = d.alpha;
@@ -3798,10 +5609,13 @@ function drawBossBody(cam, time) {
     // Menacing glow so the boss reads as special
     ctx.shadowColor = '#e94560';
     ctx.shadowBlur = boss.dying ? 0 : 18;
+    // Bosses always face the player (Pali's ant used to flip to the right).
+    const bp = state.player;
+    const bossFacing = (bp && (bp.x + bp.w / 2) < (boss.x + boss.w / 2)) ? -1 : 1;
     skin.drawEnemy(ctx, {
       x: bsx, y: bsy, w: boss.w, h: boss.h,
       type: boss.type, seed: boss.seed || 0, isBoss: true,
-      walkPhase: boss.walkPhase || 0, time: time
+      walkPhase: boss.walkPhase || 0, facing: bossFacing, time: time
     });
     ctx.shadowBlur = 0;
     ctx.restore();
@@ -3877,10 +5691,13 @@ function drawGyorgyiCar(cam) {
   const bounce = Math.sin(Date.now() * 0.02) * 1.5;
   const bodyY = gy - 34 + bounce;
 
+  // Grounding shadow under the car
+  softShadow(ctx, gx + 48, gy + 2, 62 * CHAR_SCALE, 0.3);
+
   ctx.save();
-  // 1.5x scale anchored at the wheel line so the car stays grounded
+  // 1.5x scale (times CHAR_SCALE) anchored at the wheel line so the car stays grounded
   ctx.translate(gx + 48, gy - 8);
-  ctx.scale(1.5, 1.5);
+  ctx.scale(1.5 * CHAR_SCALE, 1.5 * CHAR_SCALE);
   ctx.translate(-(gx + 48), -(gy - 8));
   // Headlight beam
   ctx.fillStyle = 'rgba(255, 235, 130, 0.25)';
@@ -3925,14 +5742,493 @@ function drawGyorgyiCar(cam) {
     }
   }
 
-  // Pulsing label
+  // Pulsing label (gold while the boost power-up window is running)
+  const boosted = g.boostUntil > state.clock;
   const la = 0.6 + 0.4 * Math.sin(Date.now() * 0.006);
   ctx.globalAlpha = Math.max(0.4, la);
-  ctx.fillStyle = '#fff';
+  ctx.fillStyle = boosted ? '#f1c40f' : '#fff';
   ctx.font = 'bold 12px Arial';
   ctx.textAlign = 'center';
-  ctx.fillText('GYORGYI!', gx + 48, bodyY - 22);
+  ctx.fillText(allyName() + (boosted ? ' BOOST!' : '!'), gx + 48, bodyY - 22);
   ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+// Rare hidden 1-UP collectible: pulses in place, collected by touching it.
+function updatePickup(state, dt) {
+  const pu = state.pickup1up;
+  if (!pu || pu.collected) return;
+  pu.phase += dt * 0.004;
+  const p = state.player;
+  if (!p.dying && aabbCheck(pu, { x: p.x + 4, y: p.y + 4, w: p.w - 8, h: p.h - 8 })) {
+    pu.collected = true;
+    lives++;
+    updateLivesDisplay();
+    spawnFloatText(pu.x + pu.w / 2, pu.y - 12, '1UP! EXTRA LIFE', 1500, '#ffd700');
+    spawnBurst(pu.x + pu.w / 2, pu.y + pu.h / 2, '#ffd700', 16);
+    if (!playSfx('pickup_life')) playTone(880, 0.10, 'sine', 0.35);
+  }
+}
+
+// Themed 1-UP: golden csiga for Adriano, Jägermeister bottle for Pali,
+// golden medallion for everyone else. Pulsing glow makes it findable.
+function drawPickup(cam, time) {
+  const state = charGameStates[currentChar];
+  const pu = state.pickup1up;
+  if (!pu || pu.collected) return;
+  const sx = pu.x - cam.x, sy = pu.y - cam.y;
+  if (sx + pu.w < -60 || sx > W + 60) return;
+  const pulse = 1 + 0.12 * Math.sin(pu.phase);
+  ctx.save();
+  ctx.translate(sx + pu.w / 2, sy + pu.h / 2);
+  ctx.scale(pulse, pulse);
+  ctx.scale(PICKUP_SCALE, PICKUP_SCALE);
+  const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 26);
+  glow.addColorStop(0, 'rgba(255,215,0,0.5)');
+  glow.addColorStop(1, 'rgba(255,215,0,0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(0, 0, 26, 0, Math.PI * 2);
+  ctx.fill();
+  if (currentChar === 0) {
+    // Golden csiga: spiral shell plus a little body
+    ctx.strokeStyle = '#ffd700';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    for (let a = 0; a < Math.PI * 4.5; a += 0.25) {
+      const r = 1.5 + a * 0.85;
+      const px = Math.cos(a) * r, py = Math.sin(a) * r * 0.8;
+      if (a === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+    ctx.fillStyle = '#e8b923';
+    ctx.beginPath();
+    ctx.ellipse(-9, 8, 7, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (currentChar === 1) {
+    // Jägermeister bottle: dark green glass with a gold label
+    ctx.fillStyle = '#1e5f2e';
+    ctx.fillRect(-6, -12, 12, 22);
+    ctx.fillRect(-3, -17, 6, 6);
+    ctx.fillStyle = '#ffd700';
+    ctx.fillRect(-6, -4, 12, 8);
+    ctx.fillStyle = '#1e5f2e';
+    ctx.font = 'bold 6px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('J', 0, 2);
+  } else {
+    // Golden 1UP medallion
+    ctx.fillStyle = '#ffd700';
+    ctx.beginPath();
+    ctx.arc(0, 0, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#b8860b';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#7a5c00';
+    ctx.font = 'bold 8px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('1UP', 0, 3);
+  }
+  ctx.restore();
+}
+
+// Power-up collection: touching a power-up activates it immediately.
+function updatePowerups(state, dt) {
+  if (!state.powerups) return;
+  const p = state.player;
+  for (const pu of state.powerups) {
+    if (pu.collected) continue;
+    pu.phase += dt * 0.005;
+    if (!p.dying && aabbCheck(pu, { x: p.x + 4, y: p.y + 4, w: p.w - 8, h: p.h - 8 })) {
+      pu.collected = true;
+      applyPowerup(state, pu);
+    }
+  }
+}
+
+function updateTokens(state, dt) {
+  if (!state.tokens) return;
+  const p = state.player;
+  for (const tk of state.tokens) {
+    if (tk.collected) continue;
+    tk.phase += dt * 0.004;
+    if (!p.dying && aabbCheck(tk, { x: p.x + 4, y: p.y + 4, w: p.w - 8, h: p.h - 8 })) {
+      tk.collected = true;
+      state.tokensCollected++;
+      scores[currentChar] += 25;
+      updateScoreDisplay();
+      spawnBurst(tk.x + tk.w / 2, tk.y + tk.h / 2, '#ffd700', 8);
+      spawnFloatText(tk.x + tk.w / 2, tk.y - 12, '+25', 800, '#ffd700');
+      sfxCoin();
+    }
+  }
+}
+
+function updateRelics(state, dt) {
+  if (!state.relics) return;
+  const p = state.player;
+  for (const rc of state.relics) {
+    if (rc.collected) continue;
+    rc.phase += dt * 0.004;
+    if (!p.dying && aabbCheck(rc, { x: p.x + 4, y: p.y + 4, w: p.w - 8, h: p.h - 8 })) {
+      rc.collected = true;
+      state.relicsFound++;
+      scores[currentChar] += 50;
+      updateScoreDisplay();
+      spawnBurst(rc.x + rc.w / 2, rc.y + rc.h / 2, '#ffd700', 10);
+      spawnFloatText(rc.x + rc.w / 2, rc.y - 12, '+50', 800, '#ffd700');
+      sfxPickup();
+      updateRelicDisplay();
+      if (state.relicsFound >= 5 && !relicUnlocked[currentChar]) {
+        relicUnlocked[currentChar] = true;
+        scores[currentChar] += 300;
+        updateScoreDisplay();
+        if (!playSfx('pickup_life')) playTone(880, 0.10, 'sine', 0.35);
+        spawnFloatText(p.x + p.w / 2, p.y - 40, 'RELIC SET COMPLETE! GOLDEN PORTRAIT UNLOCKED! +300', 2400, '#ffd700');
+        spawnBurst(p.x + p.w / 2, p.y + p.h / 2, '#ffd700', 24);
+        updateCharacterBar();
+      }
+    }
+  }
+}
+
+function applyPowerup(state, pu) {
+  const p = state.player;
+  spawnFloatText(p.x + p.w / 2, p.y - 18, pu.desc, 1300, '#ffd700');
+  spawnBurst(pu.x + pu.w / 2, pu.y + pu.h / 2, pu.color, 14);
+  sfxPowerup(pu.type);
+  switch (pu.type) {
+    case 'allyboost': {
+      const g = state.gyorgyi;
+      if (g) g.boostUntil = state.clock + ALLY_BOOST_MS;
+      break;
+    }
+    case 'allycharge': {
+      const g = state.gyorgyi;
+      if (g && g.cooldown > 0) g.cooldown = Math.max(0, g.cooldown - ALLY_CHARGE_BOOST_MS);
+      break;
+    }
+    case 'espresso':
+      p.speedUntil = state.clock + 6000;
+      break;
+    case 'shell':
+      p.shield = Math.min(2, p.shield + 1);
+      updateHeartsDisplay();
+      break;
+    case 'garlic':
+      garlicBlast(state);
+      break;
+    case 'spread':
+      p.spreadUntil = state.clock + 8000;
+      break;
+    case 'rapid':
+      p.rapidUntil = state.clock + 8000;
+      break;
+    case 'bait':
+      state.baitUntil = state.clock + 5000;
+      break;
+    case 'glasses':
+      state.freezeUntil = state.clock + 4000;
+      break;
+    case 'shake':
+      p.powerShotUntil = state.clock + 8000;
+      break;
+    case 'hardhat':
+      p.shield = Math.min(2, p.shield + 1);
+      updateHeartsDisplay();
+      break;
+    case 'multitool':
+      p.rapidUntil = state.clock + 8000;
+      break;
+    case 'mercedes':
+      triggerCarAttack(state);
+      break;
+    case 'goldbar':
+      p.pierceUntil = state.clock + 8000;
+      break;
+    case 'toblerone':
+      p.shield = Math.min(2, p.shield + 1);
+      updateHeartsDisplay();
+      break;
+    case 'fondue':
+      if (p.hearts < p.maxHearts) p.hearts = Math.min(p.maxHearts, p.hearts + 1);
+      else p.shield = Math.min(2, p.shield + 1);
+      updateHeartsDisplay();
+      break;
+    case 'firewall':
+      p.shield = Math.max(p.shield, 3);
+      updateHeartsDisplay();
+      break;
+    case 'admin':
+      p.adminUntil = state.clock + 5000;
+      break;
+    case 'ddos':
+      ddoSAttack(state);
+      break;
+    case 'double':
+      p.doubleUntil = state.clock + 8000;
+      break;
+    default:
+      break; // other characters' effects arrive with their own ideas
+  }
+}
+
+// Garlic bomb: a pungent wave instantly repels every nearby enemy (score counts).
+function garlicBlast(state) {
+  const p = state.player;
+  const cx = p.x + p.w / 2, cy = p.y + p.h / 2;
+  const R = 320;
+  let killed = 0;
+  for (const e of state.enemies) {
+    if (!e.alive || e.dying) continue;
+    const dx = e.x + e.w / 2 - cx, dy = e.y + e.h / 2 - cy;
+    if (dx * dx + dy * dy <= R * R) {
+      e.dying = true;
+      e.dieTimer = 0;
+      killed++;
+      registerKill(state, 1);
+      spawnBurst(e.x + e.w / 2, e.y + e.h / 2, '#f0f0e0', 10);
+    }
+  }
+  if (killed) updateScoreDisplay();
+  spawnBurst(cx, cy, '#f0f0e0', 26);
+  spawnFloatText(cx, cy - 46, 'GARLIC BLAST! x' + killed, 1300, '#ffffff');
+}
+
+// --- Gyurka: Mercedes key. A silver Mercedes roars across the screen and
+// crushes every worker in its lane. It is purely a player-side weapon: it
+// never hurts Gyurka, and it is removed once it leaves the viewport.
+function triggerCarAttack(state) {
+  const p = state.player;
+  const cam = state.camera;
+  const ca = state.carAttack;
+  ca.active = true;
+  ca.w = 130; ca.h = 54;
+  ca.x = cam.x - ca.w - 40;   // just off the left edge of the viewport
+  ca.y = p.y;                 // sweep in the player's current lane
+  ca.vx = 0.6;                // px per ms — a fast, satisfying sweep
+  ca.wheel = 0;
+  spawnFloatText(p.x + p.w / 2, p.y - 30, 'MERCEDES KEY! VROOM!', 1500, '#d8d8d8');
+}
+
+function updateCarAttack(state, dt) {
+  const ca = state.carAttack;
+  if (!ca || !ca.active) return;
+  ca.x += ca.vx * dt;
+  ca.wheel += ca.vx * dt * 0.08;
+  if (Math.random() < 0.5) spawnDust(ca.x + 6, ca.y + ca.h);
+  // Crush every enemy in the car's lane (slightly generous vertically).
+  const crushRect = { x: ca.x, y: ca.y - 8, w: ca.w, h: ca.h + 16 };
+  let crushed = 0;
+  for (const e of state.enemies) {
+    if (!e.alive || e.dying) continue;
+    if (aabbCheck(crushRect, { x: e.x, y: e.y, w: e.w, h: e.h })) {
+      e.dying = true;
+      e.dieTimer = 0;
+      registerKill(state, 1);
+      crushed++;
+      spawnBurst(e.x + e.w / 2, e.y + e.h / 2, '#c0c0c0', 12);
+    }
+  }
+  if (crushed) {
+    updateScoreDisplay();
+    spawnFloatText(ca.x + ca.w / 2, ca.y - 16, 'CRUSHED x' + crushed, 900, '#ffffff');
+  }
+  // Remove once it has left the viewport (either side).
+  if (ca.x > state.camera.x + W + 80 || ca.x + ca.w < state.camera.x - 100) {
+    ca.active = false;
+  }
+}
+
+function drawCarAttack(cam) {
+  const state = charGameStates[currentChar];
+  const ca = state.carAttack;
+  if (!ca || !ca.active) return;
+  const cx = ca.x - cam.x;
+  const cy = ca.y - cam.y;
+  const w = ca.w, h = ca.h;
+  const bounce = Math.sin(Date.now() * 0.03) * 1.2;
+  const bodyY = cy + bounce;
+
+  softShadow(ctx, cx + w / 2, cy + h + 2, w * 0.5, 0.3);
+
+  ctx.save();
+  // Headlight beam (driving to the right)
+  ctx.fillStyle = 'rgba(255, 235, 130, 0.25)';
+  ctx.beginPath();
+  ctx.moveTo(cx + w, bodyY + h * 0.55);
+  ctx.lineTo(cx + w + 130, bodyY + h * 0.25);
+  ctx.lineTo(cx + w + 130, bodyY + h * 0.85);
+  ctx.closePath();
+  ctx.fill();
+
+  // Silver body + cabin
+  ctx.fillStyle = '#d8d8d8';
+  rr(cx, bodyY + h * 0.35, w, h * 0.5, 8);
+  ctx.fill();
+  ctx.fillStyle = '#a8a8a8';
+  rr(cx + w * 0.22, bodyY, w * 0.5, h * 0.42, 7);
+  ctx.fill();
+  ctx.fillStyle = '#2d3436';
+  rr(cx + w * 0.28, bodyY + h * 0.08, w * 0.36, h * 0.24, 4);
+  ctx.fill();
+
+  // Three-pointed star on the hood (Mercedes emblem)
+  const starX = cx + w * 0.82, starY = bodyY + h * 0.52;
+  ctx.strokeStyle = '#555';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(starX, starY, 7, 0, Math.PI * 2); ctx.stroke();
+  for (let s = 0; s < 3; s++) {
+    const a = -Math.PI / 2 + s * (2 * Math.PI / 3);
+    ctx.beginPath();
+    ctx.moveTo(starX, starY);
+    ctx.lineTo(starX + Math.cos(a) * 7, starY + Math.sin(a) * 7);
+    ctx.stroke();
+  }
+
+  // Wheels with spinning spokes
+  for (const wx of [cx + w * 0.22, cx + w * 0.78]) {
+    ctx.fillStyle = '#2d3436';
+    ctx.beginPath(); ctx.arc(wx, cy + h - 4, 10, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#b2bec3';
+    ctx.lineWidth = 1.5;
+    for (let s = 0; s < 3; s++) {
+      const a = ca.wheel + s * Math.PI / 3;
+      ctx.beginPath();
+      ctx.moveTo(wx, cy + h - 4);
+      ctx.lineTo(wx + Math.cos(a) * 8, cy + h - 4 + Math.sin(a) * 8);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+// DDoS: a screen-wide flood of packets wipes every enemy currently on screen.
+function ddoSAttack(state) {
+  const cam = state.camera;
+  let wiped = 0;
+  for (const e of state.enemies) {
+    if (!e.alive || e.dying) continue;
+    if (e.x + e.w < cam.x - 40 || e.x > cam.x + W + 40) continue; // off-screen survive
+    e.dying = true;
+    e.dieTimer = 0;
+    registerKill(state, 1);
+    wiped++;
+    spawnBurst(e.x + e.w / 2, e.y + e.h / 2, '#3498db', 12);
+  }
+  spawnBurst(cam.x + W / 2, cam.y + H / 2, '#3498db', 30);
+  if (wiped) {
+    updateScoreDisplay();
+    spawnFloatText(cam.x + W / 2, cam.y + H / 2 - 40, 'DDOS! ' + wiped + ' wiped!', 1500, '#3498db');
+  } else {
+    spawnFloatText(cam.x + W / 2, cam.y + H / 2 - 40, 'DDOS! No targets...', 1200, '#3498db');
+  }
+}
+
+// Admin rights: a pulsing golden aura + crown marks the untouchable player.
+function drawAdminAura(cam) {
+  const state = charGameStates[currentChar];
+  const p = state.player;
+  if (p.adminUntil <= state.clock || p.dying) return;
+  const sx = p.x + p.w / 2 - cam.x;
+  const sy = p.y + p.h / 2 - cam.y;
+  const pulse = 1 + 0.08 * Math.sin(Date.now() * 0.01);
+  ctx.save();
+  ctx.globalAlpha = 0.30 + 0.15 * Math.sin(Date.now() * 0.012);
+  ctx.strokeStyle = '#ffd700';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.ellipse(sx, sy + p.h * 0.08, p.w * 0.95 * pulse, p.h * 0.72 * pulse, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.globalAlpha = 0.95;
+  ctx.font = '16px Arial';
+  ctx.textAlign = 'center';
+  ctx.fillText('\u{1F451}', sx, p.y - cam.y - 8);
+  ctx.restore();
+}
+
+// Draw one pulsing power-up medallion (emoji icon on a dark disc with colored glow).
+function drawPowerup(cam, pu) {
+  const sx = pu.x - cam.x, sy = pu.y - cam.y;
+  if (sx + pu.w < -60 || sx > W + 60) return;
+  const pulse = 1 + 0.14 * Math.sin(pu.phase);
+  const cx = sx + pu.w / 2;
+  const cy = sy + pu.h / 2 + Math.sin(pu.phase) * 3; // gentle hover
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(pulse, pulse);
+  ctx.scale(PICKUP_SCALE, PICKUP_SCALE);
+  const glow = ctx.createRadialGradient(0, 0, 3, 0, 0, 24);
+  glow.addColorStop(0, pu.color);
+  glow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.globalAlpha = 0.55;
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(0, 0, 24, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = 'rgba(20,20,35,0.75)';
+  ctx.beginPath();
+  ctx.arc(0, 0, 14, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = pu.color;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.font = '16px serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(pu.icon, 0, 6);
+  ctx.restore();
+}
+
+function drawToken(cam, tk) {
+  const sx = tk.x - cam.x, sy = tk.y - cam.y;
+  if (sx + tk.w < -40 || sx > W + 40) return;
+  const pulse = 1 + 0.12 * Math.sin(tk.phase);
+  const cx = sx + tk.w / 2;
+  const cy = sy + tk.h / 2 + Math.sin(tk.phase * 1.3) * 2.5; // gentle hover
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(pulse, pulse);
+  ctx.scale(PICKUP_SCALE, PICKUP_SCALE);
+  const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 16);
+  glow.addColorStop(0, tk.color);
+  glow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.globalAlpha = 0.5;
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(0, 0, 16, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.font = '15px serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(tk.icon, 0, 5);
+  ctx.restore();
+}
+
+function drawRelic(cam, rc) {
+  const sx = rc.x - cam.x, sy = rc.y - cam.y;
+  if (sx + rc.w < -40 || sx > W + 40) return;
+  const pulse = 1 + 0.1 * Math.sin(rc.phase);
+  const shimmer = 0.6 + 0.25 * Math.sin(rc.phase * 2.1);
+  const cx = sx + rc.w / 2;
+  const cy = sy + rc.h / 2 + Math.sin(rc.phase * 1.2) * 2;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(pulse, pulse);
+  ctx.scale(PICKUP_SCALE, PICKUP_SCALE);
+  const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 18);
+  glow.addColorStop(0, '#ffd700');
+  glow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.globalAlpha = 0.25 + 0.45 * shimmer;
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(0, 0, 18, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 0.92;
+  ctx.font = '17px serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('\u{1F3FA}', 0, 6);
   ctx.restore();
 }
 
@@ -3948,11 +6244,15 @@ function render(time) {
   // derived from boss state so it stops automatically when the march ends.
   let shakeX = 0, shakeY = 0;
   const boss = state.boss;
-  if (boss && boss.spawned && boss.active && boss.entering && !boss.dying) {
+  if (screenShakeOn && boss && boss.spawned && boss.active && boss.entering && !boss.dying) {
     const step = Math.abs(Math.sin(boss.walkPhase));
     const amp = 1.5 + 4 * Math.pow(step, 8);
     shakeX = (Math.random() - 0.5) * 2 * amp;
     shakeY = (Math.random() - 0.5) * 1.3 * amp;
+  }
+  if (screenShakeOn && state.carAttack && state.carAttack.active) {
+    shakeX += (Math.random() - 0.5) * 3;
+    shakeY += (Math.random() - 0.5) * 2;
   }
 
   ctx.save();
@@ -3972,6 +6272,27 @@ function render(time) {
     if (dbase > maxDecoBase) maxDecoBase = dbase;
     drawItems.push({ base: dbase, draw: () => drawDecoration(d, cam) });
   }
+  if (state.pickup1up && !state.pickup1up.collected) {
+    drawItems.push({ base: state.pickup1up.y + state.pickup1up.h, draw: () => drawPickup(cam, time) });
+  }
+  if (state.powerups) {
+    for (const pu of state.powerups) {
+      if (pu.collected) continue;
+      drawItems.push({ base: pu.y + pu.h, draw: () => drawPowerup(cam, pu) });
+    }
+  }
+  if (state.tokens) {
+    for (const tk of state.tokens) {
+      if (tk.collected) continue;
+      drawItems.push({ base: tk.y + tk.h, draw: () => drawToken(cam, tk) });
+    }
+  }
+  if (state.relics) {
+    for (const rc of state.relics) {
+      if (rc.collected) continue;
+      drawItems.push({ base: rc.y + rc.h, draw: () => drawRelic(cam, rc) });
+    }
+  }
   const tgt = state.target;
   // The goal must never be covered by scenery: sort it in front of every
   // decoration. Characters still sort naturally against it, so anyone walking
@@ -3981,19 +6302,22 @@ function render(time) {
   for (const e of state.enemies) {
     drawItems.push({ base: e.y + e.h, draw: () => {
       drawEnemy(currentChar, cam, e, time);
-      if (e.alive && !e.dying && e.scared > 0) {
-        ctx.fillStyle = '#fff';
+      if (e.alive && !e.dying && (e.scared > 0 || state.freezeUntil > state.clock || (e.stunUntil > 0 && e.stunUntil > state.clock))) {
+        ctx.fillStyle = e.scared > 0 ? '#fff' : '#ffd700';
         ctx.font = 'bold 14px Arial';
         ctx.textAlign = 'center';
-        ctx.fillText('!', e.x + e.w / 2 - cam.x, e.y - cam.y - 6);
+        ctx.fillText(e.scared > 0 ? '!' : '★', e.x + e.w / 2 - cam.x, e.y - cam.y - 6);
       }
     } });
   }
   if (boss && boss.spawned && (boss.active || boss.dying) && !boss.defeated) {
     drawItems.push({ base: boss.y + boss.h, draw: () => drawBossBody(cam, time) });
   }
-  if (currentChar === 2 && state.gyorgyi.active) {
+  if (state.gyorgyi.active) {
     drawItems.push({ base: groundY(), draw: () => drawGyorgyiCar(cam) });
+  }
+  if (state.carAttack && state.carAttack.active) {
+    drawItems.push({ base: state.carAttack.y + state.carAttack.h, draw: () => drawCarAttack(cam) });
   }
   drawItems.push({ base: state.player.y + state.player.h, draw: () => drawPlayer(currentChar, cam, time) });
   // Projectiles join the same depth-sorted pass (baseline = their own Y), so
@@ -4007,8 +6331,22 @@ function render(time) {
   drawItems.sort((a, b) => a.base - b.base);
   for (const it of drawItems) it.draw();
 
+  drawAdminAura(cam);
   drawParticles(cam);
   ctx.restore(); // end the scene pass (and any boss stomp shake)
+
+  // Soft vignette: gently darkens the screen edges to focus the eye on the action
+  const vig = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.38, W / 2, H / 2, Math.max(W, H) * 0.75);
+  vig.addColorStop(0, 'rgba(0,0,0,0)');
+  vig.addColorStop(1, 'rgba(0,0,0,0.22)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, W, H);
+
+  // Bullet-time wash: a cool tint signals the slow-motion during boss fights.
+  if (bossSlowFactor(state) < 1) {
+    ctx.fillStyle = 'rgba(90, 150, 255, 0.08)';
+    ctx.fillRect(0, 0, W, H);
+  }
 
   // Boss overlay UI (energy bar, speech bubble, label) stays on top of the scene
   drawBossUI(cam, time);
@@ -4066,6 +6404,8 @@ function render(time) {
   // Arcade nudge: blink "Go -> !" in the top-left after 5s without moving right
   if (state.rightIdle > 5000 && !state.player.dying) {
     if (Math.floor(Date.now() / 450) % 2 === 0) {
+      const cyc = Math.floor(Date.now() / 900);
+      if (cyc !== goBeepCycle) { goBeepCycle = cyc; sfxBeep(); }
       ctx.save();
       ctx.font = 'bold 34px "Courier New", monospace';
       ctx.lineWidth = 5;
@@ -4085,9 +6425,11 @@ let endState = null;
 function startEndGame() {
   gameState = 'endgame';
   stopHints();
+  playEndMusic(); // the pub scene has its own celebratory track
   resetControlState(); // clear run/dodge state; restore the OS cursor for the pub scene
   document.getElementById('game-hud').classList.add('hidden');
   document.getElementById('touch-controls').classList.add('hidden');
+  document.getElementById('action-buttons').classList.add('hidden');
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
   document.getElementById('endgame-screen').classList.add('active');
   const rb = document.getElementById('restart-btn');
@@ -4256,22 +6598,102 @@ function renderPubInterior(time, elapsedIn) {
   ctx.fillStyle = '#3a2416';
   ctx.fillRect(0, H * 0.74, W, H * 0.26);
 
-  // Women chatting and drinking in the background (ambient animation)
-  const women = [
-    { x: W * 0.10, dress: '#9b59b6', hair: '#2b1d12' },
-    { x: W * 0.20, dress: '#e84393', hair: '#5a3821' },
-    { x: W * 0.86, dress: '#00cec9', hair: '#d4af37' }
+  // --- Crowd: dancers on the left, bar crew and patrons on the right --------
+  // Disco ball swaying gently above the dance floor
+  const dbX = W * 0.18, dbY = H * 0.09 + Math.sin(time * 0.001) * 3;
+  ctx.strokeStyle = 'rgba(255,255,255,0.20)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(dbX, 0); ctx.lineTo(dbX, dbY - 10); ctx.stroke();
+  const dbGrad = ctx.createRadialGradient(dbX - 4, dbY - 4, 2, dbX, dbY, 12);
+  dbGrad.addColorStop(0, '#fdfdfd');
+  dbGrad.addColorStop(1, '#8e9bab');
+  ctx.fillStyle = dbGrad;
+  ctx.beginPath(); ctx.arc(dbX, dbY, 11, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  for (let i = 0; i < 5; i++) {
+    const a = time * 0.002 + i * 1.3;
+    ctx.fillRect(dbX + Math.cos(a) * 6 - 1, dbY + Math.sin(a) * 6 - 1, 2, 2);
+  }
+
+  // Dancers (mixed men and women) bouncing and swaying on the dance floor;
+  // moving:true drives the limb-swing walk cycle, the bounce adds the hop.
+  const dancers = [
+    { x: 0.05, build: 'female', top: '#e84393', hair: '#2b1d12', hairLen: 12, skin: '#f5cba7', phase: 0.0 },
+    { x: 0.14, build: 'male', shirt: '#00b894', pants: '#2d3436', hair: '#111111', skin: '#8d5524', phase: 1.6 },
+    { x: 0.23, build: 'female', top: '#9b59b6', hair: '#d4af37', hairLen: 8, skin: '#e0ac69', phase: 3.1 },
+    { x: 0.31, build: 'male', shirt: '#e67e22', pants: '#2c3e50', hair: '#6b4226', skin: '#c68642', phase: 4.7 }
   ];
-  women.forEach((w, i) => {
-    const floatY = Math.sin(time * 0.0015 + i * 2) * 4;
-    const wh = 62;
-    const wy = H * 0.66 - wh + floatY;
-    drawCharBody(w.x, wy, 35, wh,
-      { shirt: w.dress, pants: w.dress, skin: '#f5cba7', hair: w.hair },
-      { walkPhase: 0, moving: false, facing: i % 2 === 0 ? 1 : -1, time: time, build: 'female', hairLen: 12 });
-    // cocktail in hand
-    ctx.fillStyle = '#e17055';
-    ctx.fillRect(w.x + 25, wy + wh * 0.42, 7, 11);
+  dancers.forEach((d, i) => {
+    const bounce = Math.abs(Math.sin(time * 0.0045 + d.phase)) * 7;
+    const sway = Math.sin(time * 0.0028 + d.phase) * 7;
+    const dh = 64;
+    const dy = H * 0.71 - dh - bounce;
+    softShadow(ctx, W * d.x + sway + 18, H * 0.715, 16, 0.25);
+    const pal = d.build === 'female'
+      ? { skin: d.skin, shirt: d.top, pants: d.top, hair: d.hair }
+      : { skin: d.skin, shirt: d.shirt, pants: d.pants, hair: d.hair };
+    drawCharBody(W * d.x + sway, dy, 36, dh, pal, {
+      walkPhase: time * 0.009 + d.phase, moving: true,
+      facing: Math.sin(time * 0.0012 + i * 1.7) > 0 ? 1 : -1,
+      time: time, build: d.build, hairLen: d.hairLen || 0
+    });
+  });
+
+  // Bar in the back right: shelf of bottles, bartenders behind the counter,
+  // patrons standing at the counter with drinks in hand.
+  const barX = W * 0.68, barW = W * 0.29;
+  const barTop = H * 0.60;
+  // Back shelf plank + a row of bottles
+  ctx.fillStyle = '#4a2c17';
+  rr(barX + barW * 0.04, H * 0.36, barW * 0.92, 7, 3);
+  const shelfCols = ['#1e6b3a', '#8e44ad', '#c0392b', '#d4af37', '#16a085', '#7a9b2e'];
+  for (let i = 0; i < 6; i++) {
+    const bx = barX + barW * 0.10 + i * (barW * 0.80 / 5);
+    ctx.fillStyle = shelfCols[i];
+    rr(bx - 4, H * 0.36 - 22, 8, 22, 3);
+    ctx.fillStyle = 'rgba(255,255,255,0.15)';
+    ctx.fillRect(bx - 3, H * 0.36 - 17, 6, 5);
+  }
+  // Bartenders behind the counter (the counter drawn next hides their legs)
+  const bartenders = [
+    { x: barX + barW * 0.25, shirt: '#f5f6fa', pants: '#2d3436', hair: '#2b1d12', skin: '#e0ac69' },
+    { x: barX + barW * 0.65, shirt: '#f5f6fa', pants: '#2d3436', hair: '#d4af37', skin: '#f5cba7' }
+  ];
+  bartenders.forEach(b => {
+    drawCharBody(b.x, barTop - 50, 34, 64, b, { walkPhase: 0, moving: false, facing: -1, time: time });
+  });
+  // Counter front + polished top edge
+  ctx.fillStyle = '#5d3a1f';
+  rr(barX, barTop, barW, H * 0.80 - barTop, 6);
+  ctx.fillStyle = 'rgba(255,255,255,0.10)';
+  rr(barX, barTop, barW, 7, 6);
+  // Glasses of Jägermeister on the counter
+  for (let i = 0; i < 3; i++) {
+    const gx = barX + barW * 0.15 + i * (barW * 0.70 / 2);
+    ctx.fillStyle = 'rgba(200,230,200,0.5)';
+    rr(gx, barTop - 12, 8, 12, 2);
+    ctx.fillStyle = '#7a9b2e';
+    rr(gx + 1, barTop - 8, 6, 7, 2);
+  }
+  // Patrons standing at the bar, drinks in hand (drawn in front of counter)
+  const patrons = [
+    { x: barX + barW * 0.14, shirt: '#00cec9', pants: '#2d3436', hair: '#5a3821', skin: '#f5cba7', female: false },
+    { x: barX + barW * 0.50, shirt: '#fd79a8', pants: '#fd79a8', hair: '#2b1d12', skin: '#e0ac69', female: true },
+    { x: barX + barW * 0.82, shirt: '#6c5ce7', pants: '#2d3436', hair: '#7f8c8d', skin: '#c68642', female: false }
+  ];
+  patrons.forEach((p, i) => {
+    const ph = 66;
+    const py = H * 0.84 - ph + Math.sin(time * 0.0016 + i * 2.4) * 2;
+    softShadow(ctx, p.x + 18, H * 0.845, 17, 0.28);
+    drawCharBody(p.x, py, 36, ph, p, {
+      walkPhase: 0, moving: false, facing: -1, time: time,
+      build: p.female ? 'female' : 'male', hairLen: p.female ? 10 : 0
+    });
+    // drink in hand
+    ctx.fillStyle = 'rgba(200,230,200,0.5)';
+    rr(p.x + 27, py + ph * 0.44, 7, 10, 2);
+    ctx.fillStyle = '#7a9b2e';
+    rr(p.x + 28, py + ph * 0.44 + 4, 5, 5, 2);
   });
 
   // Table
@@ -4411,43 +6833,164 @@ function showScreen(name) {
   difficultyPreviewOn = (name === 'difficulty');
 }
 
-function startGame() {
+function startGame(resume) {
+  resumeSave = !!resume;
   showScreen('difficulty');
+}
+
+// --- Pause (P / ESC) ---
+// Freezes all simulation (clock, timers, physics) while the scene keeps
+// rendering behind a translucent overlay with volume + screen-shake toggles.
+function togglePause() {
+  const ov = document.getElementById('pause-overlay');
+  if (!ov) return;
+  if (gameState === 'gameplay') {
+    gameState = 'paused';
+    ov.classList.remove('hidden');
+    stopHints();
+  } else if (gameState === 'paused') {
+    gameState = 'gameplay';
+    ov.classList.add('hidden');
+    startHints();
+  }
+}
+
+// Pause menu -> Main Menu: back to the intro screen WITHOUT wiping progress.
+// Unlike restartGame (which clears the save), the save file and in-memory
+// mission progress stay intact, so "Continue" resumes exactly where we left.
+function quitToMainMenu() {
+  gameState = 'intro';
+  stopHints();
+  stopMusic();
+  resetControlState(); // clear run/dodge/pointer state for the next session
+  saveProgress(); // flush progress so the intro indicators are current
+  const ov = document.getElementById('pause-overlay');
+  if (ov) ov.classList.add('hidden');
+  document.getElementById('endgame-screen').classList.remove('active');
+  document.getElementById('game-hud').classList.add('hidden');
+  document.getElementById('touch-controls').classList.add('hidden');
+  document.getElementById('action-buttons').classList.add('hidden');
+  refreshSaveNote();
+  showScreen('intro');
 }
 
 function selectDifficulty(diff) {
   difficulty = diff;
   gameState = 'gameplay';
+  initAudio(); // first user gesture: safe to create the AudioContext
   completed = [false,false,false,false,false,false];
   scores = [0,0,0,0,0,0];
+  relicUnlocked = [false,false,false,false,false,false];
+  missionStats = [null,null,null,null,null,null];
+  if (resumeSave) loadProgress(); // continue: resume saved mission progress
+  else clearProgress();           // start from beginning: wipe any stale save
   charGameStates = [];
   particles = [];
   for (let i = 0; i < 6; i++) {
     charGameStates.push(createCharGameState(i));
   }
   currentChar = 0;
+  if (completed[currentChar]) {
+    for (let i = 0; i < 6; i++) if (!completed[i]) { currentChar = i; break; }
+  }
+  // Adriano's opening prank: armed once per playthrough, only when the game
+  // starts (or continues) on Adriano's stage. Never re-armed on a switch.
+  adrianoPrankDone = false;
+  adrianoPrankArmed = currentChar === 0;
+  lives = 3; // fresh arcade life pool for every new game
   resetControlState(); // fresh keys/mouse/pointer state for the new game
 
   showScreen('gameplay');
   document.getElementById('game-hud').classList.remove('hidden');
   showTouchControls();
+  document.getElementById('action-buttons').classList.remove('hidden');
   updateCharacterBar();
   updateScoreDisplay();
+  updateHeartsDisplay();
+  updateComboDisplay();
+  updateRelicDisplay();
   startHints();
+  playMusicForChar(currentChar); // stage music starts with the difficulty click
+}
+
+function updateLivesDisplay() {
+  const el = document.getElementById('lives-value');
+  if (!el) return;
+  el.textContent = lives;
+}
+
+function updateGameOverCountdown() {
+  const el = document.getElementById('gameover-countdown');
+  if (el) el.textContent = 'CONTINUE IN ' + Math.max(0, Math.ceil(gameOverCountdown / 1000));
+}
+
+function triggerGameOver(state) {
+  gameState = 'gameover';
+  sfxGameOver();
+  stopHints();
+  stopMusic();
+  gameOverCountdown = 10000;
+  updateGameOverCountdown();
+  showScreen('gameover');
+}
+
+// Arcade continue: refill the life pool and resume the current stage where the
+// player died (boss keeps its remaining HP so stage progress is preserved).
+function continueGame() {
+  const state = charGameStates[currentChar];
+  if (!state) { restartGame(); return; }
+  lives = 3;
+  updateLivesDisplay();
+  const p = state.player;
+  const boss = state.boss;
+  if (boss && boss.spawned && !boss.defeated) {
+    p.x = state.camera.x + 60;
+    p.y = p.startY || (groundY() - p.h);
+    boss.entering = false;
+    boss.wpIndex = 3;
+    boss.pauseUntil = 0;
+  } else {
+    p.x = 80;
+    p.y = p.startY || (groundY() - p.h);
+  }
+  p.dying = false;
+  p.dieTimer = 0;
+  p.blinking = false;
+  p.blinkTimer = 0;
+  p.hearts = p.maxHearts;
+  p.invincible = true;
+  p.invTimer = 3000;
+  state.noEnemyFireTimer = 3000;
+  state.enemyProjectiles = [];
+  resetCharacterControl(state);
+  updateHeartsDisplay();
+  gameState = 'gameplay';
+  showScreen('gameplay');
+  stopHints();
+  startHints();
+  playMusicForChar(currentChar);
 }
 
 function restartGame() {
   gameState = 'intro';
   stopHints();
+  stopMusic();
   resetControlState(); // clear run/dodge state; restore the OS cursor
   completed = [false,false,false,false,false,false];
   scores = [0,0,0,0,0,0];
+  relicUnlocked = [false,false,false,false,false,false];
+  missionStats = [null,null,null,null,null,null];
+  clearProgress();
+  refreshSaveNote();
   charGameStates = [];
+  lives = 3;
+  updateLivesDisplay();
   difficulty = null;
   currentChar = 0;
   document.getElementById('endgame-screen').classList.remove('active');
   document.getElementById('game-hud').classList.add('hidden');
   document.getElementById('touch-controls').classList.add('hidden');
+  document.getElementById('action-buttons').classList.add('hidden');
   showScreen('intro');
 }
 
@@ -4535,6 +7078,80 @@ function loadAssets() {
   });
 }
 
+// --- Loading screen ---------------------------------------------------------
+// The page boots behind a loading screen: every sound, music track and target
+// image is fetched and buffered before the intro screen appears, so the first
+// stage never stalls on a cold multi-megabyte download. Files that fail (or
+// stall) still count as done, and a hard time cap guarantees the intro screen
+// always shows even if something goes wrong.
+const LOADING_DEADLINE_MS = 30000;
+
+// Pre-create every music element up front (instead of lazily on first stage
+// entry) so the download happens during the loading screen. Playback still
+// only starts inside a user gesture, as the autoplay rules require.
+function preloadMusicElements() {
+  for (let i = 0; i < MUSIC_FILES.length; i++) {
+    if (!musicEls[i]) {
+      const el = new Audio(MUSIC_FILES[i]);
+      el.loop = true;
+      el.preload = 'auto';
+      try { el.load(); } catch (e) {}
+      musicEls[i] = el;
+    }
+  }
+  if (!musicEls['end']) {
+    const el = new Audio(MUSIC_END_FILE);
+    el.loop = true;
+    el.preload = 'auto';
+    try { el.load(); } catch (e) {}
+    musicEls['end'] = el;
+  }
+}
+
+function runLoadingScreen() {
+  const ls = document.getElementById('loading-screen');
+  const fillEl = document.getElementById('loading-bar-fill');
+  const statusEl = document.getElementById('loading-status');
+  preloadMusicElements();
+  const els = [];
+  for (const name in SFX_FILES) {
+    const pool = sfxHtmlPool[name];
+    if (pool && pool[0]) els.push(pool[0]);
+  }
+  for (const k in musicEls) els.push(musicEls[k]);
+  for (let i = 0; i < targetImgs.length; i++) els.push(targetImgs[i]);
+  const total = els.length;
+  const errored = els.map(() => false);
+  els.forEach((a, i) => {
+    if (a instanceof Audio) a.addEventListener('error', () => { errored[i] = true; }, { once: true });
+  });
+  const start = Date.now();
+  let finished = false;
+  function finish() {
+    if (finished) return;
+    finished = true;
+    if (ls) ls.classList.remove('active');
+    const intro = document.getElementById('intro-screen');
+    if (intro) intro.classList.add('active');
+  }
+  const timer = setInterval(() => {
+    let done = 0;
+    for (let i = 0; i < els.length; i++) {
+      const a = els[i];
+      const ok = (a instanceof Image) ? a.complete : (errored[i] || a.readyState >= 3);
+      if (ok) done++;
+    }
+    const pct = total ? Math.round(done / total * 100) : 100;
+    if (fillEl) fillEl.style.width = pct + '%';
+    if (statusEl) statusEl.textContent = 'Loading sounds & music… ' + pct + '%';
+    if (done >= total || Date.now() - start > LOADING_DEADLINE_MS) {
+      clearInterval(timer);
+      finish();
+    }
+  }, 150);
+  setTimeout(finish, LOADING_DEADLINE_MS + 2000); // never trap the player on the screen
+}
+
 // --- Initialization ---
 function init() {
   setupCanvas();
@@ -4542,11 +7159,82 @@ function init() {
   setupMouse();
   loadAssets();
 
-  document.getElementById('start-btn').addEventListener('click', startGame);
+  document.getElementById('start-btn').addEventListener('click', () => { sfxClick(); startGame(false); });
+  document.getElementById('intro-continue-btn').addEventListener('click', () => { sfxClick(); startGame(true); });
   document.querySelectorAll('.btn-difficulty').forEach(btn => {
-    btn.addEventListener('click', () => selectDifficulty(btn.dataset.diff));
+    btn.addEventListener('click', () => { sfxClick(); selectDifficulty(btn.dataset.diff); });
   });
-  document.getElementById('restart-btn').addEventListener('click', restartGame);
+  // Soft hover tick on the main-screen and difficulty buttons (clicks use the
+  // full sfxClick above). The click sound's minimum retrigger gap doubles as
+  // the hover throttle, so pointer sweeps never machine-gun.
+  document.querySelectorAll('#start-btn, #intro-continue-btn, .btn-difficulty').forEach(btn => {
+    btn.addEventListener('mouseenter', sfxUiHover);
+  });
+  document.getElementById('restart-btn').addEventListener('click', () => { sfxClick(); restartGame(); });
+  document.getElementById('continue-btn').addEventListener('click', () => { sfxClick(); continueGame(); });
+  document.getElementById('quit-btn').addEventListener('click', () => { sfxClick(); restartGame(); });
+  document.getElementById('resume-btn').addEventListener('click', () => { sfxClick(); togglePause(); });
+  document.getElementById('pause-btn').addEventListener('click', () => { sfxClick(); togglePause(); });
+  document.getElementById('mute-btn').addEventListener('click', () => toggleMute());
+  updateMuteBtn();
+  document.getElementById('pause-mainmenu-btn').addEventListener('click', () => { sfxClick(); quitToMainMenu(); });
+
+  // Pause-menu settings: volume slider (session only) + screen-shake toggle
+  const volEl = document.getElementById('pause-volume');
+  if (volEl) {
+    volEl.value = volumePct;
+    volEl.addEventListener('input', () => {
+      volumePct = Number(volEl.value);
+      if (volumePct > 0) lastVolumePct = volumePct;
+      applyVolume();
+    });
+  }
+  const musEl = document.getElementById('pause-music-volume');
+  if (musEl) {
+    musEl.value = musicPct;
+    musEl.addEventListener('input', () => {
+      musicPct = Number(musEl.value);
+      if (musicPct > 0) lastMusicPct = musicPct;
+      applyMusicVolume();
+      // Dragging the slider up during a stage starts (or keeps) that stage's
+      // track; dragging to zero stops it. playMusicForChar no-ops when the
+      // track is already playing, so scrubbing the slider never restarts it.
+      if (musicPct > 0) playMusicForChar(currentChar);
+      else stopMusic();
+    });
+  }
+  const shakeEl = document.getElementById('pause-shake');
+  if (shakeEl) {
+    shakeEl.checked = screenShakeOn;
+    shakeEl.addEventListener('change', () => {
+      screenShakeOn = shakeEl.checked;
+      try { localStorage.setItem('csiga_shake', screenShakeOn ? '1' : '0'); } catch (e) {}
+    });
+  }
+
+  window.addEventListener('beforeunload', () => { if (gameState === 'gameplay') saveProgress(); });
+  // Preload everything at page load behind the loading screen: all sound
+  // files, all music tracks and the target images. runLoadingScreen() waits
+  // until they are buffered (or the deadline passes) before revealing the
+  // intro, so no stage ever stalls on a cold multi-megabyte download. The
+  // AudioContext itself must be created inside a user gesture (browser rule),
+  // so the one-shot listeners below create it on the first click or keypress
+  // and unlock output with an inaudible silent ping through the whole graph.
+  preloadAllSounds();
+  runLoadingScreen();
+  const unlockAudio = () => { initAudio(); warmUpAudio(); };
+  window.addEventListener('pointerdown', unlockAudio, { once: true });
+  window.addEventListener('keydown', unlockAudio, { once: true });
+  // Any later gesture revives a context the browser suspended (tab sleep,
+  // autoplay policy...), so sound never waits for the next unmute click.
+  const reviveAudio = () => {
+    if (audioCtx && audioCtx.state !== 'running') {
+      try { audioCtx.resume().catch(() => {}); } catch (e) {}
+    }
+  };
+  window.addEventListener('pointerdown', reviveAudio);
+  window.addEventListener('keydown', reviveAudio);
+  refreshSaveNote();
 
   lastTime = performance.now();
   animFrame = requestAnimationFrame(gameLoop);

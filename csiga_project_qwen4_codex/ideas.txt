@@ -1,0 +1,41 @@
+### Lives & health
+
+- Hearts instead of one-hit death. Right now any projectile hit resets you to the stage start. Give each character 3 hearts per life, with brief invincibility blinking after a hit — much friendlier, especially on expert.
+- Lives counter + arcade "continue". Lose all lives → game over screen with a countdown and a Continue button (classic 80s/90s vibe, fits your existing retro touches).
+- 1-UP pickups. Rare hidden collectibles (a golden csiga, a Jägermeister bottle) grant an extra life.
+
+### Power-ups (themed per character — this is where the humor lives)
+
+- Adriano: espresso (speed boost), csiga shell (temporary shield), garlic bomb (area attack that clears shoppers).
+- Pali: pesticide upgrade (3-way spread spray), garden hose (rapid fire), ant trail bait (distracts ants for a few seconds).
+- Attis: sunglasses (bikini enemies slip/comically freeze), protein shake (bigger projectile knockback).
+- Gyurka: hard hat (helm shield), multitool (faster wrenches), Mercedes key (a car drives across the screen crushing workers — very satisfying).
+- Miki: gold bar (heavy, piercing banknotes), Toblerone bar (shield), fondue (heals a heart).
+- Sanyi: firewall (absorbs 3 hits), admin rights (brief invincibility), DDoS (screen-wide attack that wipes all current enemies).
+- Shared: double shot, slow-motion during boss fights (great for the dodge mechanic you already have).
+
+### Collectibles & scoring
+
+- Scatter themed pickups along each level (csigas, banknotes, wrenches, binary tokens) worth bonus points — gives a reason to explore off the main path instead of just beelining to the goal.
+- Combo counter for consecutive kills without getting hit, with a multiplier shown near the score.
+- Hidden collectible sets per stage that unlock something cosmetic (new skin, character portrait) — ties into your existing 1/2/3 skin-switching system.
+
+### Boss enhancements
+
+- Boss phases: at 50% energy the boss changes behavior — e.g., Adriano's boss starts throwing csiga volleys, Sanyi's boss fires laser grids.
+- Minion summons: boss periodically spawns 1–2 normal enemies that you can ignore or farm.
+- Telegraphed charge attack: boss winds up (visible tell) then lunges — makes the "collide = death" rule fair.
+
+### Gameplay additions
+
+- Dodge roll with cooldown as an explicit mechanic (you already detect panicked dodges — formalize it into a visible roll with i-frames).
+- Melee backup (short-range jab) so you're never helpless while projectiles recharge.
+- Summonable ally: Györgyi already rescues Attis — make her callable by any character with a long cooldown, driving through the screen and stunning enemies.
+
+### Meta & polish
+
+- Per-mission star rating (time taken, hits received, kills) shown on the character tab when completed.
+- localStorage save so mission progress and scores survive a page refresh, with the restart button as the only reset.
+- Pause menu (P/Esc) with volume and screen-shake toggles.
+
+If I had to pick three that would improve the game most with the least disruption: hearts + invincibility frames (fixes the harshest current rule), themed power-ups (cheap to add, maximum humor payoff), and the combo counter (makes the existing score system actually exciting). Say the word if you want any of these implemented.
