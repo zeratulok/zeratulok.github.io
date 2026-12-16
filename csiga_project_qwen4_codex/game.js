@@ -27,9 +27,9 @@ function groundY() { return H * GROUND_RATIO; }
 
 const CHARACTERS = [
   { name:'Adriano', icon:'🏙️', shirt:'#3498db', pants:'#2c3e50', skin:'#f5cba7', hair:'#2b1d12', weapon:'snails',     loc:'Szeged',       targetLabel:'Supermarket' },
-  { name:'Pali',    icon:'🌲', shirt:'#27ae60', pants:'#6b4226', skin:'#f5cba7', hair:'#6b4226', weapon:'pesticide',  loc:'Forest',       targetLabel:'Wooden House' },
+  { name:'Pali',    icon:'🌲', shirt:'#27ae60', pants:'#6b4226', skin:'#f5cba7', hair:'#6b4226', hat:'#6b4226', weapon:'pesticide',  loc:'Forest',       targetLabel:'Wooden House' },
   { name:'Attis',   icon:'🏠', shirt:'#e67e22', pants:'#dfe6e9', skin:'#f5cba7', hair:'#3d2b1f', weapon:'clothing',   loc:'Residential',  targetLabel:'His Flat' },
-  { name:'Gyurka',  icon:'🏭', shirt:'#636e72', pants:'#2d3436', skin:'#f5cba7', hair:'#7f8c8d', weapon:'wrenches',   loc:'Factory',      targetLabel:'Office' },
+  { name:'Gyurka',  icon:'🏭', shirt:'#636e72', pants:'#2d3436', skin:'#f5cba7', hair:'#7f8c8d', hat:'#f2c14e', weapon:'wrenches',   loc:'Factory',      targetLabel:'Office' },
   { name:'Miki',    icon:'🏔️', shirt:'#6c5ce7', pants:'#2d3436', skin:'#f5cba7', hair:'#d4af37', weapon:'banknotes',  loc:'Switzerland',  targetLabel:'Garage' },
   { name:'Sanyi',   icon:'💻', shirt:'#00b894', pants:'#2d3436', skin:'#f5cba7', hair:'#111111', weapon:'binary',     loc:'Server Room',  targetLabel:'Mainframe' }
 ];
@@ -69,7 +69,7 @@ function createCharGameState(idx) {
     decorations: lvl.decorations.map(d => ({...d})),
     missionDone: false,
     rightIdle: 0,
-    dodgeTimer: 0, dodgeCooldown: 0, dodgeInv: 0, dodgeDx: 0, dodgeDy: 0,
+    dodgeTimer: 0, dodgeCooldown: 0, dodgeInv: 0, dodgeDx: 0, dodgeDy: 0, dodgeMsgShown: false,
     dirWatchX: 0, dirWatchY: 0, dirWatchT: 0, clock: 0,
     enemySpawnTimer: 0,
     activeEnemies: 0,
@@ -79,7 +79,8 @@ function createCharGameState(idx) {
     boss: { spawned: false, active: false, defeated: false, dying: false, entering: false,
             type: lvl.enemyType,
             x: 0, y: 0, w: 84, h: 108, hp: 0, maxHp: 0, wpIndex: 0,
-            pauseUntil: 0, shootTimer: 0, dieTimer: 0, seed: Math.random(), walkPhase: 0 }
+            pauseUntil: 0, shootTimer: 0, dieTimer: 0, seed: Math.random(), walkPhase: 0,
+            speechText: '', speechUntil: 0 }
   };
   // Start a little below the sky/ground line so it is obvious the player can walk down
   const bandTop = groundY() - state.player.h;
@@ -108,6 +109,7 @@ function spawnEnemies(state, charIdx, count) {
       shootTimer: Math.random() * DIFFICULTY_CONFIG[difficulty].enemyFireRate,
       vx: (Math.random() - 0.5) * 1,
       vy: (Math.random() - 0.5) * 0.8,
+      facing: 1,
       scared: 0,
       blockAI: Math.random() < 0.5,
       toHouse: charIdx === 1 && Math.random() < 0.4,
@@ -144,6 +146,12 @@ let particles = [];
 
 function spawnParticle(x, y, vx, vy, life, size, color, gravity) {
   particles.push({ x, y, vx, vy, life, maxLife: life, size, color, gravity: gravity || 0 });
+}
+
+// Floating text particle (e.g. the "DODGED!" celebration): drifts up, fades out.
+function spawnFloatText(x, y, text, life, color) {
+  particles.push({ x, y, vx: 0, vy: -0.028, life, maxLife: life, size: 0,
+                   color: color || '#ffd700', gravity: 0, text });
 }
 
 function spawnDust(x, y) {
@@ -195,14 +203,25 @@ function updateParticles(dt) {
 }
 
 function drawParticles(cam) {
+  const prevAlign = ctx.textAlign;
   for (const pt of particles) {
     ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+    if (pt.text) {
+      ctx.font = 'bold 17px Arial';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(0,0,0,0.7)';
+      ctx.fillText(pt.text, pt.x - cam.x + 1.5, pt.y - cam.y + 1.5);
+      ctx.fillStyle = pt.color;
+      ctx.fillText(pt.text, pt.x - cam.x, pt.y - cam.y);
+      continue;
+    }
     ctx.fillStyle = pt.color;
     ctx.beginPath();
     ctx.arc(pt.x - cam.x, pt.y - cam.y, pt.size, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.globalAlpha = 1;
+  ctx.textAlign = prevAlign;
 }
 
 // Random depth within the walkable ground band (0 = far edge, 1 = near edge)
@@ -223,10 +242,21 @@ function generateCityDecorations() {
   const gy = groundY();
   for (let x = 200; x < 4800; x += 300 + Math.random() * 200) {
     const bh = H * 0.4 + Math.random() * H * 0.12;
-    decs.push({ type: 'building', x, y: gy - bh, w: 120 + Math.random() * 80, h: bh, color: `hsl(${200 + Math.random()*40}, 20%, ${50 + Math.random()*20}%)` });
+    decs.push({ type: 'building', x, y: gy - bh, w: 150 + Math.random() * 120, h: bh, color: `hsl(${200 + Math.random()*40}, 20%, ${50 + Math.random()*20}%)` });
     decs.push({ type: 'streetlight', x: x + 50, y: gy - 64, w: 8, h: 64 });
     if (Math.random() < 0.4) decs.push({ type: 'car', x: x + 100, y: gy - 30, w: 60, h: 30, color: `hsl(${Math.random()*360}, 60%, 50%)` });
-    if (Math.random() < 0.3) decs.push({ type: 'tree', x: x + 150, y: gy - 55, w: 30, h: 55 });
+    if (Math.random() < 0.55) {
+      // Street tree: varied size/shape/colour, planted anywhere along the kerb band
+      const th = 40 + Math.random() * 38;
+      const variant = treeVariant();
+      const tw = treeWidthFor(variant, th);
+      const nearHorizon = Math.random() < 0.4;
+      const bo = 0.05 + Math.random() * 0.8;
+      const d = { type: 'tree', x: x + 110 + Math.random() * 90, w: tw, h: th,
+                  variant, color: treeLeafColor(), trunk: treeTrunkColor() };
+      if (nearHorizon) d.y = gy - th; else d.bandOff = bo;
+      decs.push(d);
+    }
   }
   // Street furniture along the road edge and clutter on the asphalt
   for (let x = 120; x < 4800; x += 90 + Math.random() * 70) {
@@ -235,7 +265,7 @@ function generateCityDecorations() {
     else if (r < 0.38) decs.push({ type: 'cone', x: x + 30, bandOff: bandOff(), w: 14, h: 18 });
     else if (r < 0.52) decs.push({ type: 'hydrant', x: x + 10, bandOff: 0.1 + Math.random() * 0.3, w: 12, h: 20 });
     else if (r < 0.66) decs.push({ type: 'trashcan', x: x + 40, bandOff: 0.08 + Math.random() * 0.25, w: 16, h: 22 });
-    else if (r < 0.74) decs.push({ type: 'busstop', x: x + 20, bandOff: 0.04 + Math.random() * 0.1, w: 16, h: 46 });
+    else if (r < 0.74) decs.push({ type: 'busstop', x: x + 20, bandOff: 0.04 + Math.random() * 0.1, w: 24, h: 46 });
   }
   // Road wear: potholes, manholes and patches scattered across the asphalt
   for (let x = 60; x < 4900; x += 110 + Math.random() * 90) {
@@ -247,26 +277,78 @@ function generateCityDecorations() {
   return decs;
 }
 
+// Tree palette helpers - vary leaf and trunk tones so scenery never looks stamped.
+function treeLeafColor() {
+  const r = Math.random();
+  if (r < 0.6) return `hsl(${100 + Math.random() * 35}, ${45 + Math.random() * 20}%, ${24 + Math.random() * 14}%)`;
+  if (r < 0.8) return `hsl(${80 + Math.random() * 20}, ${40 + Math.random() * 15}%, ${30 + Math.random() * 12}%)`;
+  return `hsl(${135 + Math.random() * 25}, ${40 + Math.random() * 15}%, ${18 + Math.random() * 10}%)`;
+}
+function treeTrunkColor() {
+  return ['#4a2f00', '#5c3a1a', '#3d2b1f', '#6b4423'][Math.floor(Math.random() * 4)];
+}
+const TREE_VARIANTS = ['classic', 'pine', 'round', 'bushy', 'tall'];
+function treeVariant() { return TREE_VARIANTS[Math.floor(Math.random() * TREE_VARIANTS.length)]; }
+// Foliage width derived from height per variant, so trees never look like thin
+// sticks: pines stay narrow-ish, round/bushy trees are wide relative to height.
+function treeWidthFor(variant, th) {
+  let f;
+  if (variant === 'tall') f = 0.42 + Math.random() * 0.14;
+  else if (variant === 'pine') f = 0.55 + Math.random() * 0.18;
+  else if (variant === 'classic') f = 0.62 + Math.random() * 0.22;
+  else if (variant === 'round') f = 0.78 + Math.random() * 0.26;
+  else f = 0.82 + Math.random() * 0.28; // bushy
+  return Math.round(th * f);
+}
+
 function generateForestDecorations() {
   const decs = [];
   const gy = groundY();
-  for (let x = 150; x < 4800; x += 120 + Math.random() * 100) {
-    const th = H * 0.34 + Math.random() * H * 0.1;
-    decs.push({ type: 'tree', x, y: gy - th, w: 40 + Math.random() * 30, h: th });
-    if (Math.random() < 0.3) decs.push({ type: 'bush', x: x + 60, y: gy - 25, w: 40, h: 25 });
-    if (Math.random() < 0.2) decs.push({ type: 'flower', x: x + 30, y: gy - 15, w: 10, h: 15 });
-    if (Math.random() < 0.15) decs.push({ type: 'rock', x: x + 80, y: gy - 15, w: 25, h: 15 });
+  // Trees grow irregularly: singletons and small clusters, uneven spacing,
+  // mixed sizes, shapes and tones. Most are planted anywhere in the walkable
+  // band (any ground Y), a few stay near the horizon line. Trees lower in the
+  // band are drawn slightly larger so depth reads naturally.
+  let x = 80 + Math.random() * 60;
+  let placed = 0, bandCount = 0;
+  while (x < 4750) {
+    const cluster = Math.random() < 0.35 ? 2 + Math.floor(Math.random() * 3) : 1;
+    for (let c = 0; c < cluster; c++) {
+      const tx = x + c * (30 + Math.random() * 50) + Math.random() * 20;
+      placed++;
+      // At least half of all trees grow somewhere inside the walkable band;
+      // the rest stay on the horizon line as a backdrop tree line.
+      const nearHorizon = Math.random() < 0.28 && bandCount >= placed * 0.5;
+      if (!nearHorizon) bandCount++;
+      // Bias tree depth toward the horizon: deep-band trees are drawn after the
+      // player and the biggest ones can hide it, so keep the foreground sparse.
+      const bo = nearHorizon ? Math.random() * 0.06 : 0.06 + Math.pow(Math.random(), 1.4) * 0.89;
+      const scale = 0.62 + bo * 0.75;
+      const th = (H * 0.26 + Math.random() * H * 0.14) * scale;
+      const variant = treeVariant();
+      const tw = Math.round(treeWidthFor(variant, th) * (0.85 + bo * 0.3));
+      const d = { type: 'tree', x: tx, w: tw, h: th, variant, color: treeLeafColor(), trunk: treeTrunkColor() };
+      if (nearHorizon) d.y = gy - th; else d.bandOff = bo;
+      decs.push(d);
+    }
+    x += 90 + Math.random() * 200;
+    if (Math.random() < 0.3) x += 140 + Math.random() * 260; // occasional glade
+  }
+  // A few horizon bushes/flowers/rocks tie the tree line together
+  for (let bx = 150; bx < 4800; bx += 120 + Math.random() * 100) {
+    if (Math.random() < 0.3) decs.push({ type: 'bush', x: bx + 60, y: gy - 25, w: 40, h: 25, color: treeLeafColor() });
+    if (Math.random() < 0.2) decs.push({ type: 'flower', x: bx + 30, y: gy - 15, w: 10, h: 15 });
+    if (Math.random() < 0.15) decs.push({ type: 'rock', x: bx + 80, y: gy - 15, w: 25, h: 15 });
   }
   // Undergrowth scattered through the walkable grass
-  for (let x = 60; x < 4900; x += 55 + Math.random() * 45) {
+  for (let gx = 60; gx < 4900; gx += 55 + Math.random() * 45) {
     const r = Math.random();
-    if (r < 0.42) decs.push({ type: 'grass', x, bandOff: bandOff(), w: 14, h: 12 });
-    else if (r < 0.62) decs.push({ type: 'flower', x: x + 20, bandOff: bandOff(), w: 10, h: 15 });
-    else if (r < 0.74) decs.push({ type: 'bush', x: x + 10, bandOff: bandOff(), w: 34 + Math.random() * 14, h: 22 });
-    else if (r < 0.82) decs.push({ type: 'mushroom', x: x + 30, bandOff: bandOff(), w: 11, h: 13 });
-    else if (r < 0.88) decs.push({ type: 'rock', x: x + 15, bandOff: bandOff(), w: 20, h: 13 });
-    else if (r < 0.93) decs.push({ type: 'stump', x: x + 25, bandOff: bandOff(), w: 18, h: 14 });
-    else if (r < 0.97) decs.push({ type: 'log', x: x + 5, bandOff: bandOff(), w: 52, h: 14 });
+    if (r < 0.42) decs.push({ type: 'grass', x: gx, bandOff: bandOff(), w: 14, h: 12 });
+    else if (r < 0.62) decs.push({ type: 'flower', x: gx + 20, bandOff: bandOff(), w: 10, h: 15 });
+    else if (r < 0.74) decs.push({ type: 'bush', x: gx + 10, bandOff: bandOff(), w: 34 + Math.random() * 14, h: 22, color: treeLeafColor() });
+    else if (r < 0.82) decs.push({ type: 'mushroom', x: gx + 30, bandOff: bandOff(), w: 11, h: 13 });
+    else if (r < 0.88) decs.push({ type: 'rock', x: gx + 15, bandOff: bandOff(), w: 20, h: 13 });
+    else if (r < 0.93) decs.push({ type: 'stump', x: gx + 25, bandOff: bandOff(), w: 18, h: 14 });
+    else if (r < 0.97) decs.push({ type: 'log', x: gx + 5, bandOff: bandOff(), w: 52, h: 14 });
   }
   return decs;
 }
@@ -276,19 +358,36 @@ function generateResidentialDecorations() {
   const gy = groundY();
   for (let x = 200; x < 4800; x += 250 + Math.random() * 150) {
     const hh = H * 0.36 + Math.random() * H * 0.1;
-    decs.push({ type: 'house', x, y: gy - hh, w: 100 + Math.random() * 60, h: hh, color: `hsl(${30 + Math.random()*30}, 50%, ${60 + Math.random()*15}%)` });
+    decs.push({ type: 'house', x, y: gy - hh, w: 130 + Math.random() * 90, h: hh, color: `hsl(${30 + Math.random()*30}, 50%, ${60 + Math.random()*15}%)` });
     if (Math.random() < 0.4) decs.push({ type: 'fence', x: x + 120, y: gy - 20, w: 80, h: 20 });
     if (Math.random() < 0.3) decs.push({ type: 'car', x: x + 60, y: gy - 28, w: 55, h: 28, color: `hsl(${Math.random()*360}, 50%, 45%)` });
+    if (Math.random() < 0.4) {
+      // Yard tree beside the house, anywhere in the band or on the horizon
+      const th = 45 + Math.random() * 40;
+      const variant = treeVariant();
+      const tw = treeWidthFor(variant, th);
+      const bo = Math.random() < 0.5 ? Math.random() * 0.15 : 0.2 + Math.random() * 0.7;
+      const d = { type: 'tree', x: x - 40 + Math.random() * 30, w: tw, h: th,
+                  variant, color: treeLeafColor(), trunk: treeTrunkColor() };
+      if (bo <= 0.15) d.y = gy - th; else d.bandOff = bo;
+      decs.push(d);
+    }
   }
   // Garden life along the walkable strip
   for (let x = 100; x < 4800; x += 80 + Math.random() * 60) {
     const r = Math.random();
-    if (r < 0.26) decs.push({ type: 'hedge', x, bandOff: 0.05 + Math.random() * 0.15, w: 60, h: 22 });
-    else if (r < 0.44) decs.push({ type: 'flowerpot', x: x + 25, bandOff: bandOff(), w: 13, h: 15 });
-    else if (r < 0.58) decs.push({ type: 'mailbox', x: x + 40, bandOff: 0.08 + Math.random() * 0.2, w: 13, h: 32 });
-    else if (r < 0.70) decs.push({ type: 'streetlamp', x: x + 10, bandOff: 0.04 + Math.random() * 0.12, w: 8, h: 52 });
-    else if (r < 0.78) decs.push({ type: 'bike', x: x + 30, bandOff: bandOff(), w: 42, h: 26 });
-    else if (r < 0.86) decs.push({ type: 'gnome', x: x + 50, bandOff: bandOff(), w: 12, h: 20 });
+    if (r < 0.24) decs.push({ type: 'hedge', x, bandOff: 0.05 + Math.random() * 0.15, w: 60, h: 22 });
+    else if (r < 0.34) {
+      const gth = 38 + Math.random() * 34;
+      const gv = treeVariant();
+      decs.push({ type: 'tree', x: x + 15, bandOff: bandOff(), w: treeWidthFor(gv, gth), h: gth,
+                 variant: gv, color: treeLeafColor(), trunk: treeTrunkColor() });
+    }
+    else if (r < 0.50) decs.push({ type: 'flowerpot', x: x + 25, bandOff: bandOff(), w: 13, h: 15 });
+    else if (r < 0.62) decs.push({ type: 'mailbox', x: x + 40, bandOff: 0.08 + Math.random() * 0.2, w: 13, h: 32 });
+    else if (r < 0.72) decs.push({ type: 'streetlamp', x: x + 10, bandOff: 0.04 + Math.random() * 0.12, w: 8, h: 52 });
+    else if (r < 0.80) decs.push({ type: 'bike', x: x + 30, bandOff: bandOff(), w: 42, h: 26 });
+    else if (r < 0.88) decs.push({ type: 'gnome', x: x + 50, bandOff: bandOff(), w: 12, h: 20 });
   }
   return decs;
 }
@@ -298,9 +397,15 @@ function generateFactoryDecorations() {
   const gy = groundY();
   for (let x = 200; x < 4800; x += 350 + Math.random() * 200) {
     const mh = H * 0.28 + Math.random() * H * 0.08;
-    decs.push({ type: 'machine', x, y: gy - mh, w: 100, h: mh, color: '#666' });
+    decs.push({ type: 'machine', x, y: gy - mh, w: 110 + Math.random() * 40, h: mh, color: ['#666', '#5d6d7e', '#6c7a89', '#7f8c8d'][Math.floor(Math.random() * 4)] });
     decs.push({ type: 'conveyor', x: x + 120, y: gy - 15, w: 150, h: 15 });
-    if (Math.random() < 0.4) decs.push({ type: 'crate', x: x + 200, y: gy - 30, w: 30, h: 30 });
+    if (Math.random() < 0.5) {
+      // Crates stacked by the machines or scattered on the slab
+      const cw = 24 + Math.random() * 14;
+      const cd = { type: 'crate', x: x + 180 + Math.random() * 60, w: cw, h: cw };
+      if (Math.random() < 0.4) cd.y = gy - cw; else cd.bandOff = bandOff();
+      decs.push(cd);
+    }
     if (Math.random() < 0.3) decs.push({ type: 'pipe', x: x + 50, y: H * 0.16, w: 10, h: H * 0.28 });
   }
   // Workshop clutter on the factory slab
@@ -328,7 +433,20 @@ function generateSwissDecorations() {
   for (let x = 100; x < 4800; x += 400 + Math.random() * 200) {
     const mh = H * 0.4 + Math.random() * H * 0.08;
     decs.push({ type: 'mountain', x, y: gy - mh, w: 200 + Math.random() * 100, h: mh });
-    if (Math.random() < 0.5) decs.push({ type: 'pine', x: x + 150, y: gy - 60, w: 25, h: 60 });
+    if (Math.random() < 0.65) {
+      // Pine groups of 1-3, varied heights/tones, scattered through the meadow band
+      const n = 1 + Math.floor(Math.random() * 2.4);
+      for (let i = 0; i < n; i++) {
+        const nearHorizon = Math.random() < 0.35;
+        const bo = 0.06 + Math.random() * 0.84;
+        const ph = (44 + Math.random() * 42) * (0.7 + bo * 0.55);
+        const pw = Math.round(ph * (0.5 + Math.random() * 0.22));
+        const d = { type: 'pine', x: x + 110 + i * (35 + Math.random() * 35) + Math.random() * 25, w: pw, h: ph,
+                    color: `hsl(${115 + Math.random() * 30}, ${35 + Math.random() * 20}%, ${15 + Math.random() * 12}%)`, trunk: '#4a2f00' };
+        if (nearHorizon) d.y = gy - ph; else d.bandOff = bo;
+        decs.push(d);
+      }
+    }
     if (Math.random() < 0.3) decs.push({ type: 'chalet', x: x + 250, y: gy - 50, w: 60, h: 50 });
     if (Math.random() < 0.2) decs.push({ type: 'flower', x: x + 100, y: gy - 12, w: 8, h: 12 });
   }
@@ -340,7 +458,7 @@ function generateSwissDecorations() {
     else if (r < 0.56) decs.push({ type: 'stump', x: x + 45, bandOff: bandOff(), w: 16, h: 12 });
     else if (r < 0.64) decs.push({ type: 'flower', x: x + 60, bandOff: bandOff(), w: 9, h: 13 });
     else if (r < 0.72) decs.push({ type: 'snowman', x: x + 35, bandOff: 0.15 + Math.random() * 0.5, w: 22, h: 36 });
-    else if (r < 0.80) decs.push({ type: 'cow', x: x + 15, bandOff: bandOff(), w: 46, h: 32 });
+    else if (r < 0.86) decs.push({ type: 'cow', x: x + 15, bandOff: bandOff(), w: 46, h: 32 });
   }
   // Snow patches and flat stones on the ground
   for (let x = 50; x < 4900; x += 120 + Math.random() * 90) {
@@ -355,8 +473,9 @@ function generateServerDecorations() {
   const decs = [];
   const gy = groundY();
   for (let x = 150; x < 4800; x += 200 + Math.random() * 100) {
-    const sh = H * 0.42 + Math.random() * H * 0.06;
-    decs.push({ type: 'server', x, y: gy - sh, w: 50, h: sh });
+    const sh = H * 0.38 + Math.random() * H * 0.1;
+    decs.push({ type: 'server', x, y: gy - sh, w: 58 + Math.random() * 22, h: sh,
+                color: `hsl(${235 + Math.random() * 20}, ${22 + Math.random() * 12}%, ${13 + Math.random() * 7}%)` });
     if (Math.random() < 0.5) decs.push({ type: 'cable', x: x + 60, y: H * 0.15, w: 80, h: 5 });
     if (Math.random() < 0.3) decs.push({ type: 'fan', x: x + 100, y: H * 0.4, w: 20, h: 20 });
     if (Math.random() < 0.4) decs.push({ type: 'light', x: x + 30, y: H * 0.25, w: 6, h: 6 });
@@ -393,22 +512,48 @@ function drawBackground(charIdx, cam) {
   const bg = lvl.bgColors;
   // Horizon shifts with the camera; fills are extended so panning never reveals voids
   const hor = groundY() - cam.y;
-  // Sky with vertical gradient (drawn well above the screen top)
+  // Sky: rich multi-stop gradient — deep zenith, base tone, warm horizon glow
   const grad = ctx.createLinearGradient(0, -240, 0, hor);
-  grad.addColorStop(0, shade(bg.sky, 0.82));
-  grad.addColorStop(1, bg.sky);
+  grad.addColorStop(0, tint(bg.sky, 0.68));
+  grad.addColorStop(0.55, bg.sky);
+  grad.addColorStop(1, tint(bg.sky, 1.22));
   ctx.fillStyle = grad;
   ctx.fillRect(0, -240, W, hor + 240);
-  // Ground (extended below the screen bottom)
-  ctx.fillStyle = bg.ground;
+  // Soft atmospheric haze band just above the horizon for depth
+  const haze = ctx.createLinearGradient(0, hor - 110, 0, hor);
+  haze.addColorStop(0, 'rgba(255,255,255,0)');
+  haze.addColorStop(1, 'rgba(255,255,255,0.14)');
+  ctx.fillStyle = haze;
+  ctx.fillRect(0, hor - 110, W, 110);
+  // Ground: vertical gradient, lighter near the horizon, darker toward the viewer
+  const ggrad = ctx.createLinearGradient(0, hor, 0, H + 240);
+  ggrad.addColorStop(0, tint(bg.ground, 1.16));
+  ggrad.addColorStop(0.45, bg.ground);
+  ggrad.addColorStop(1, tint(bg.ground, 0.62));
+  ctx.fillStyle = ggrad;
   ctx.fillRect(0, hor, W, H + 240 - hor);
-  // Ground edge highlight + depth shading so the walk band reads clearly
+  // Ground edge highlight so the walk band reads clearly
   ctx.fillStyle = 'rgba(0,0,0,0.22)';
   ctx.fillRect(0, hor, W, 3);
-  const ggrad = ctx.createLinearGradient(0, hor, 0, H);
-  ggrad.addColorStop(0, 'rgba(0,0,0,0)');
-  ggrad.addColorStop(1, 'rgba(0,0,0,0.28)');
-  ctx.fillStyle = ggrad;
+  // Perspective seams anchored to world X: the ground texture scrolls with the
+  // camera instead of sitting static on screen. Light seams on dark ground,
+  // dark seams on light ground (sibling-project technique).
+  const gn = parseInt(bg.ground.slice(1), 16);
+  const glum = 0.299 * ((gn >> 16) & 255) + 0.587 * ((gn >> 8) & 255) + 0.114 * (gn & 255);
+  ctx.strokeStyle = glum > 128 ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.08)';
+  ctx.lineWidth = 2;
+  const seamOff = -(((cam.x % 90) + 90) % 90);
+  for (let x = seamOff; x < W + 120; x += 90) {
+    ctx.beginPath();
+    ctx.moveTo(x, hor);
+    ctx.lineTo(x - 60, H + 20);
+    ctx.stroke();
+  }
+  // Depth shading toward the bottom of the walk band
+  const vgrad = ctx.createLinearGradient(0, hor, 0, H);
+  vgrad.addColorStop(0, 'rgba(0,0,0,0)');
+  vgrad.addColorStop(1, 'rgba(0,0,0,0.30)');
+  ctx.fillStyle = vgrad;
   ctx.fillRect(0, hor, W, H - hor);
 
   if (charIdx === 0) drawCityBG(cam);
@@ -436,7 +581,7 @@ function drawCityBG(cam) {
   for (let i = 0; i < 20; i++) {
     const bx = (i * 250 - cam.x * 0.3) % (W + 500) - 100;
     const bh = 80 + Math.sin(i * 1.7) * 60;
-    ctx.fillRect(bx, hor - bh, 100, bh);
+    ctx.fillRect(bx, hor - bh, 125, bh);
   }
   // Road markings — dash phase is anchored to world space (lineDashOffset = cam.x)
   // so the stripes scroll past with the camera instead of sitting static on screen
@@ -455,11 +600,13 @@ function drawCityBG(cam) {
 
 function drawForestBG(cam) {
   const hor = groundY() - cam.y;
-  // Distant trees
-  ctx.fillStyle = '#1a4a1a';
+  // Distant trees (varied shapes and sizes so the tree line never looks stamped)
+  const bgVariants = ['classic', 'pine', 'round', 'tall'];
   for (let i = 0; i < 30; i++) {
     const tx = (i * 180 - cam.x * 0.2) % (W + 400) - 100;
-    drawSimpleTree(tx, hor - 80, 35, 80, '#1a4a1a');
+    const th = 68 + (i % 3) * 14;
+    const tw = Math.round(th * (0.55 + (i % 4) * 0.12));
+    drawTreeVariant(tx, hor - th, tw, th, { variant: bgVariants[i % bgVariants.length], color: '#1a4a1a' });
   }
   // Grass tufts
   ctx.fillStyle = '#2d8b2d';
@@ -542,21 +689,89 @@ function drawServerBG(cam) {
   }
 }
 
-function drawSimpleTree(x, y, w, h, color) {
-  ctx.fillStyle = '#4a2f00';
-  ctx.fillRect(x + w/2 - 5, y + h * 0.4, 10, h * 0.6);
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.moveTo(x, y + h * 0.5);
-  ctx.lineTo(x + w/2, y);
-  ctx.lineTo(x + w, y + h * 0.5);
-  ctx.fill();
+// Draw a tree by variant so scenery never looks stamped:
+// classic = single triangle, pine = stacked tiers, round = blobby crown,
+// bushy = wide low crown, tall = narrow spire. Leaf/trunk tones come from the
+// decoration (d.color / d.trunk) with sensible fallbacks.
+function drawTreeVariant(x, y, w, h, d) {
+  const leaf = d.color || '#228B22';
+  const trunk = d.trunk || '#4a2f00';
+  const variant = d.variant || 'classic';
+  const tw = Math.max(5, w * 0.18);
+  // Trunk with a horizontal light-to-dark gradient
+  const tgrad = ctx.createLinearGradient(x + w / 2 - tw / 2, 0, x + w / 2 + tw / 2, 0);
+  tgrad.addColorStop(0, tint(trunk, 1.25));
+  tgrad.addColorStop(1, tint(trunk, 0.7));
+  ctx.fillStyle = tgrad;
+  if (variant === 'round' || variant === 'bushy') {
+    ctx.fillRect(x + w / 2 - tw / 2, y + h * 0.55, tw, h * 0.45);
+  } else {
+    ctx.fillRect(x + w / 2 - tw / 2, y + h * 0.45, tw, h * 0.55);
+  }
+  // Foliage: vertical gradient, sunlit crown over a shaded underside
+  const lgrad = ctx.createLinearGradient(0, y, 0, y + h);
+  lgrad.addColorStop(0, tint(leaf, 1.3));
+  lgrad.addColorStop(0.6, leaf);
+  lgrad.addColorStop(1, tint(leaf, 0.68));
+  ctx.fillStyle = lgrad;
+  if (variant === 'classic') {
+    ctx.beginPath();
+    ctx.moveTo(x, y + h * 0.5);
+    ctx.lineTo(x + w / 2, y);
+    ctx.lineTo(x + w, y + h * 0.5);
+    ctx.closePath();
+    ctx.fill();
+  } else if (variant === 'pine') {
+    for (let i = 0; i < 3; i++) {
+      const tierTop = y + i * h * 0.2;
+      const spread = (w / 2) * (0.55 + i * 0.2);
+      ctx.beginPath();
+      ctx.moveTo(x + w / 2 - spread, tierTop + h * 0.32);
+      ctx.lineTo(x + w / 2, tierTop);
+      ctx.lineTo(x + w / 2 + spread, tierTop + h * 0.32);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (variant === 'round') {
+    const cx = x + w / 2, cy = y + h * 0.38;
+    const r = Math.min(w * 0.55, h * 0.4);
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx - r * 0.72, cy + r * 0.5, r * 0.72, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx + r * 0.72, cy + r * 0.5, r * 0.72, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx, cy - r * 0.62, r * 0.78, 0, Math.PI * 2); ctx.fill();
+  } else if (variant === 'bushy') {
+    const cx = x + w / 2, cy = y + h * 0.42;
+    ctx.beginPath(); ctx.ellipse(cx, cy, w * 0.5, h * 0.28, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(cx - w * 0.28, cy - h * 0.1, w * 0.3, h * 0.2, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(cx + w * 0.28, cy - h * 0.1, w * 0.3, h * 0.2, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(cx, cy - h * 0.18, w * 0.32, h * 0.22, 0, 0, Math.PI * 2); ctx.fill();
+  } else { // tall spire
+    ctx.beginPath();
+    ctx.moveTo(x + w * 0.18, y + h * 0.62);
+    ctx.lineTo(x + w / 2, y);
+    ctx.lineTo(x + w * 0.82, y + h * 0.62);
+    ctx.closePath();
+    ctx.fill();
+  }
 }
 
+// Ground-contact baseline (world Y) used for depth sorting: band items sit on
+// the walkable band, explicit items stand at their baked y + h.
+function decoBaseY(d) {
+  return d.bandOff !== undefined
+    ? groundY() + d.bandOff * (H - 12 - groundY())
+    : d.y + d.h;
+}
+
+// Draw every decoration of the current character (kept for compatibility; the
+// render pass now calls drawDecoration directly so it can depth-sort).
 function drawDecorations(charIdx, cam) {
   const state = charGameStates[currentChar];
-  const lvl = LEVELS[charIdx];
-  state.decorations.forEach(d => {
+  for (const d of state.decorations) drawDecoration(d, cam);
+}
+
+// Draw a single decoration at its world position.
+function drawDecoration(d, cam) {
     const sx = d.x - cam.x;
     // Band items (bandOff 0..1) sit anywhere in the walkable ground area and
     // stay planted on the ground even after a resize.
@@ -567,7 +782,11 @@ function drawDecorations(charIdx, cam) {
 
     ctx.save();
     if (d.type === 'building') {
-      ctx.fillStyle = d.color || '#888';
+      const bcol = d.color || '#888';
+      const bgrad = ctx.createLinearGradient(0, sy, 0, sy + d.h);
+      bgrad.addColorStop(0, tint(bcol, 1.18));
+      bgrad.addColorStop(1, tint(bcol, 0.72));
+      ctx.fillStyle = bgrad;
       ctx.fillRect(sx, sy, d.w, d.h);
       ctx.fillStyle = '#ffd700';
       for (let r = 0; r < Math.floor(d.h / 40); r++)
@@ -585,9 +804,9 @@ function drawDecorations(charIdx, cam) {
       ctx.beginPath(); ctx.arc(sx + 12, sy + d.h, 6, 0, Math.PI * 2); ctx.fill();
       ctx.beginPath(); ctx.arc(sx + d.w - 12, sy + d.h, 6, 0, Math.PI * 2); ctx.fill();
     } else if (d.type === 'tree') {
-      drawSimpleTree(sx, sy, d.w, d.h, '#228B22');
+      drawTreeVariant(sx, sy, d.w, d.h, d);
     } else if (d.type === 'bush') {
-      ctx.fillStyle = '#2d8b2d';
+      ctx.fillStyle = d.color || '#2d8b2d';
       ctx.beginPath(); ctx.ellipse(sx + d.w/2, sy + d.h/2, d.w/2, d.h/2, 0, 0, Math.PI * 2); ctx.fill();
     } else if (d.type === 'flower') {
       ctx.fillStyle = '#228B22';
@@ -633,14 +852,17 @@ function drawDecorations(charIdx, cam) {
       ctx.fillStyle = '#fff';
       ctx.beginPath(); ctx.moveTo(sx + d.w/2 - 30, sy + 40); ctx.lineTo(sx + d.w/2, sy); ctx.lineTo(sx + d.w/2 + 30, sy + 40); ctx.fill();
     } else if (d.type === 'pine') {
-      ctx.fillStyle = '#4a2f00';
-      ctx.fillRect(sx + d.w/2 - 4, sy + d.h * 0.6, 8, d.h * 0.4);
-      ctx.fillStyle = '#0a5a0a';
+      ctx.fillStyle = d.trunk || '#4a2f00';
+      ctx.fillRect(sx + d.w/2 - 4, sy + d.h * 0.62, 8, d.h * 0.38);
+      ctx.fillStyle = d.color || '#0a5a0a';
       for (let i = 0; i < 3; i++) {
+        const tierTop = sy + i * d.h * 0.2;
+        const spread = d.w * (0.5 + i * 0.17);
         ctx.beginPath();
-        ctx.moveTo(sx - 5 + i * 3, sy + d.h * 0.3 + i * 15);
-        ctx.lineTo(sx + d.w/2, sy + i * 10);
-        ctx.lineTo(sx + d.w + 5 - i * 3, sy + d.h * 0.3 + i * 15);
+        ctx.moveTo(sx + d.w/2 - spread, tierTop + d.h * 0.3);
+        ctx.lineTo(sx + d.w/2, tierTop);
+        ctx.lineTo(sx + d.w/2 + spread, tierTop + d.h * 0.3);
+        ctx.closePath();
         ctx.fill();
       }
     } else if (d.type === 'chalet') {
@@ -649,7 +871,7 @@ function drawDecorations(charIdx, cam) {
       ctx.fillStyle = '#8B4513';
       ctx.beginPath(); ctx.moveTo(sx - 5, sy); ctx.lineTo(sx + d.w/2, sy - 25); ctx.lineTo(sx + d.w + 5, sy); ctx.fill();
     } else if (d.type === 'server') {
-      ctx.fillStyle = '#2a2a4a';
+      ctx.fillStyle = d.color || '#2a2a4a';
       ctx.fillRect(sx, sy, d.w, d.h);
       ctx.fillStyle = '#0f0';
       for (let r = 0; r < Math.floor(d.h / 20); r++) {
@@ -975,7 +1197,6 @@ function drawDecorations(charIdx, cam) {
       ctx.fillRect(sx, sy, d.w, d.h);
     }
     ctx.restore();
-  });
 }
 
 function drawTarget(charIdx, cam, time) {
@@ -1103,16 +1324,24 @@ function drawPlayer(charIdx, cam, time) {
   const sx = p.x - cam.x;
   const sy = p.y - cam.y;
 
-  const anim = { walkPhase: p.walkPhase, moving: p.moving, running: p.running, facing: p.facing, time: time };
+  const skin = getCharacterSkin();
+  const bodyOpts = {
+    x: sx, y: sy, w: p.w, h: p.h,
+    palette: { skin: c.skin, shirt: c.shirt, pants: c.pants, hair: c.hair },
+    facing: p.facing, walkPhase: p.walkPhase,
+    moving: p.moving, running: p.running, time: time
+  };
 
   if (p.dying) {
-    // Spinning/dying animation
+    // Spinning/dying animation (transform comes from the active skin)
+    const d = skin.animateDeath({ kind: 'player', timer: p.dieTimer });
     ctx.save();
+    ctx.globalAlpha = d.alpha;
     ctx.translate(sx + p.w/2, sy + p.h/2);
-    ctx.rotate(p.dieTimer * 0.15);
-    ctx.globalAlpha = 0.5 + 0.5 * Math.sin(p.dieTimer * 0.3);
+    ctx.rotate(d.rotate);
+    if (d.scale !== 1) ctx.scale(d.scale, d.scale);
     ctx.translate(-(sx + p.w/2), -(sy + p.h/2));
-    drawCharBody(sx, sy, p.w, p.h, c, anim);
+    skin.drawCharacter(ctx, bodyOpts);
     ctx.restore();
     return;
   }
@@ -1125,20 +1354,21 @@ function drawPlayer(charIdx, cam, time) {
   }
 
   if (state.dodgeTimer > 0) {
-    // Ghost trail behind the dash
+    // Ghost trail behind the dash (params come from the active skin)
+    const dg = skin.animateDodge({ dx: state.dodgeDx, dy: state.dodgeDy });
     ctx.save();
-    ctx.globalAlpha = 0.28;
-    drawCharBody(sx - state.dodgeDx * 18, sy - state.dodgeDy * 18, p.w, p.h, c, anim);
+    ctx.globalAlpha = dg.ghostAlpha;
+    skin.drawCharacter(ctx, Object.assign({}, bodyOpts, { x: sx + dg.ghostX, y: sy + dg.ghostY }));
     ctx.restore();
     // Lean into the dash
     ctx.save();
     ctx.translate(sx + p.w / 2, sy + p.h / 2);
-    ctx.rotate(state.dodgeDx * 0.3);
+    ctx.rotate(dg.lean);
     ctx.translate(-(sx + p.w / 2), -(sy + p.h / 2));
-    drawCharBody(sx, sy, p.w, p.h, c, anim);
+    skin.drawCharacter(ctx, bodyOpts);
     ctx.restore();
   } else {
-    drawCharBody(sx, sy, p.w, p.h, c, anim);
+    skin.drawCharacter(ctx, bodyOpts);
   }
 
   // Invincibility shield
@@ -1161,6 +1391,20 @@ function shade(hex, f) {
   const g = Math.floor(((n >> 8) & 255) * f);
   const b = Math.floor((n & 255) * f);
   return 'rgb(' + r + ',' + g + ',' + b + ')';
+}
+
+// Like shade(), but f > 1 lightens toward white with clamping (shade() would
+// emit invalid rgb() values above 255). Handles #rgb and #rrggbb. Used for the
+// richer background and scenery tones.
+function tint(hex, f) {
+  let h = hex.slice(1);
+  if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+  const n = parseInt(h, 16);
+  let r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  if (f >= 1) {
+    r += (255 - r) * (f - 1); g += (255 - g) * (f - 1); b += (255 - b) * (f - 1);
+  } else { r *= f; g *= f; b *= f; }
+  return 'rgb(' + Math.round(r) + ',' + Math.round(g) + ',' + Math.round(b) + ')';
 }
 
 function rr(x, y, w, h, r) {
@@ -1189,81 +1433,1163 @@ function drawLimb(x, y, len, width, color, angle, footColor) {
   }
 }
 
-function drawCharBody(sx, sy, w, h, c, anim) {
-  anim = anim || {};
-  const phase = anim.walkPhase || 0;
-  const moving = !!anim.moving;
-  const running = !!anim.running && moving;
-  const facing = anim.facing || 1;
-  const t = anim.time || 0;
-  const k = h / 40; // scale fixed details with body size
+// --- Character rendering abstraction ("skin" interface) ---------------------
+// The engine never draws characters or enemies directly. It only calls methods
+// on the ACTIVE skin, passing positions/sizes/palettes as plain option objects,
+// so the concrete drawing implementation can be swapped at runtime:
+//
+//   registerCharacterSkin(name, skin)   add an implementation
+//   setCharacterSkin(name)              switch implementation while running
+//   getCharacterSkin()                  the active implementation
+//
+// Every skin implements this interface (g = canvas context, o = options):
+//   name                unique identifier string
+//   drawCharacter(g,o)  one humanoid body (player, pub visitors, end sequence)
+//                       o = {x, y, w, h, palette:{skin,shirt,pants,hair},
+//                            facing, walkPhase, moving, running, time}
+//   drawEnemy(g,o)      any enemy body incl. the boss (type-dispatched)
+//                       o = {x, y, w, h, type, seed, walkPhase, facing, time}
+//   animateMovement(o)  -> {bob, swing, lean} walk-cycle pose offsets
+//   animateDodge(o)     o = {dx, dy} -> {ghostAlpha, ghostX, ghostY, lean}
+//   animateDeath(o)     o = {kind:'player'|'enemy'|'boss', timer, maxTime}
+//                       -> {rotate, alpha, scale} death transform
+//   drawProjectile(g,o) player weapon projectile + motion trail
+//                       o = {x, y, type, vx, vy, bits}
+// Projectile SPAWNING (targeting, physics, collisions) stays in the engine;
+// only the projectile RENDERING is delegated to the skin.
 
-  const cx = sx + w / 2;
-  const hipY = sy + h * 0.60;
-  const shoulderY = sy + h * 0.30;
-  const legLen = h * 0.36;
-  const armLen = h * 0.26;
-  const swing = moving ? (running ? 0.8 : 0.55) : 0.06;
-  // Body bob while walking; gentle breathing while idle
-  const bob = moving ? Math.abs(Math.sin(phase)) * (running ? 3.2 : 2.2) : Math.sin(t * 0.002) * 1.3;
+const CharacterSkins = {};
+let activeSkinName = null;
 
-  // Ground shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.22)';
-  ctx.beginPath();
-  ctx.ellipse(cx, sy + h + 3, w * 0.55, 4 * k, 0, 0, Math.PI * 2);
-  ctx.fill();
+function registerCharacterSkin(name, skin) {
+  if (!skin || typeof skin.drawCharacter !== 'function' || typeof skin.drawEnemy !== 'function'
+      || typeof skin.animateMovement !== 'function' || typeof skin.animateDodge !== 'function'
+      || typeof skin.animateDeath !== 'function' || typeof skin.drawProjectile !== 'function') {
+    console.warn('Skin rejected: incomplete interface', name);
+    return false;
+  }
+  CharacterSkins[name] = skin;
+  return true;
+}
 
-  // Running lean: tip the whole body forward around the feet
-  if (running) {
-    ctx.save();
-    ctx.translate(cx, sy + h);
-    ctx.rotate(facing * 0.13);
-    ctx.translate(-cx, -(sy + h));
+function setCharacterSkin(name) {
+  if (!CharacterSkins[name]) {
+    console.warn('Unknown character skin:', name);
+    return false;
+  }
+  activeSkinName = name;
+  return true;
+}
+
+function getCharacterSkin() {
+  return CharacterSkins[activeSkinName] || CharacterSkins.rectangles;
+}
+
+// --- Skin implementation: "rectangles" (current placeholder) ----------------
+// Every humanoid is two stacked rectangles (torso + legs) coloured from the
+// palette; non-humanoid enemy types keep their placeholder shapes. Awaiting
+// new design instructions - register a new skin and setCharacterSkin() to swap.
+
+function rectRR(g, x, y, w, h, r) {
+  g.beginPath();
+  if (g.roundRect) g.roundRect(x, y, w, h, r);
+  else g.rect(x, y, w, h);
+  g.fill();
+}
+
+function rectLimb(g, x, y, len, width, color, angle, footColor) {
+  const ex = x + Math.sin(angle) * len;
+  const ey = y + Math.cos(angle) * len;
+  g.strokeStyle = color;
+  g.lineWidth = width;
+  g.lineCap = 'round';
+  g.beginPath();
+  g.moveTo(x, y);
+  g.lineTo(ex, ey);
+  g.stroke();
+  if (footColor) {
+    g.fillStyle = footColor;
+    g.beginPath();
+    g.ellipse(ex + Math.sin(angle) * 2, ey + 1.5, width * 0.95, width * 0.6, 0, 0, Math.PI * 2);
+    g.fill();
+  }
+}
+
+const RectangleSkin = {
+  name: 'rectangles',
+
+  // Walk-cycle pose. The rectangle placeholder has no limbs to swing, so the
+  // pose stays flat; future skins return real bob/swing/lean values here.
+  animateMovement(o) {
+    return { bob: 0, swing: 0, lean: 0 };
+  },
+
+  // Ghost-trail + lean used while the player dashes (dodge).
+  animateDodge(o) {
+    return { ghostAlpha: 0.28, ghostX: -o.dx * 18, ghostY: -o.dy * 18, lean: o.dx * 0.3 };
+  },
+
+  // Death transforms per kind, matching the previous hard-coded behaviour:
+  // player spins fast and blinks; enemies vanish quickly (fade+spin+shrink);
+  // bosses are slower and heavier.
+  animateDeath(o) {
+    if (o.kind === 'player') {
+      return { rotate: o.timer * 0.15, alpha: 0.5 + 0.5 * Math.sin(o.timer * 0.3), scale: 1 };
+    }
+    if (o.kind === 'boss') {
+      const dk = Math.min(1, o.timer / (o.maxTime || 600));
+      return { rotate: o.timer * 0.06, alpha: Math.max(0, 1 - dk * 1.1), scale: Math.max(0.4, 1 - dk * 0.5) };
+    }
+    const dk = Math.min(1, o.timer / (o.maxTime || 300));
+    return { rotate: o.timer * 0.12, alpha: Math.max(0, 1 - dk * 1.2), scale: Math.max(0.3, 1 - dk * 0.7) };
+  },
+
+  drawCharacter(g, o) {
+    const pose = this.animateMovement(o);
+    const pal = o.palette || {};
+    const shirt = pal.shirt || pal.skin || '#f5cba7';
+    const pants = pal.pants || '#2c3e50';
+    const torsoH = o.h * 0.55;
+    g.fillStyle = shirt;
+    g.fillRect(o.x, o.y + pose.bob, o.w, torsoH);
+    g.fillStyle = pants;
+    g.fillRect(o.x, o.y + pose.bob + torsoH, o.w, o.h - torsoH);
+  },
+
+  drawEnemy(g, o) {
+    const type = o.type;
+    const phase = o.walkPhase || 0;
+    const seed = o.seed || 0;
+    const w = o.w, h = o.h, sx = o.x, sy = o.y;
+
+    if (type === 'shopper') {
+      const shirt = ['#e74c3c','#3498db','#9b59b6','#e67e22'][Math.floor(seed * 4) % 4];
+      this.drawCharacter(g, { x: sx, y: sy, w: w, h: h, palette: { shirt: shirt, pants: '#2c3e50' }, walkPhase: phase, moving: true, time: o.time });
+    } else if (type === 'ant') {
+      // Sideways ant in plain blocks: wide low body, head block at the front,
+      // six leg strokes, one antenna — anchored to the bottom of the box
+      const f = (o.facing || 1) >= 0 ? 1 : -1;
+      const botY = sy + h;
+      g.save();
+      g.translate(sx + w / 2, botY);
+      g.scale(f, 1);
+      g.translate(-(sx + w / 2), -botY);
+      g.fillStyle = '#1a1a1a';
+      const bodyH = Math.max(8, h * 0.2);
+      const bodyY = botY - bodyH - 3;
+      g.fillRect(sx + w * 0.06, bodyY, w * 0.56, bodyH);          // abdomen + thorax
+      g.fillRect(sx + w * 0.66, bodyY - 2, w * 0.22, bodyH + 2);  // head
+      g.strokeStyle = '#1a1a1a';
+      g.lineWidth = 2;
+      for (let i = 0; i < 3; i++) {
+        const ax = sx + w * (0.16 + i * 0.2);
+        g.beginPath(); g.moveTo(ax, bodyY + bodyH); g.lineTo(ax - 5, botY); g.stroke();
+        g.beginPath(); g.moveTo(ax + 4, bodyY + bodyH); g.lineTo(ax + 9, botY); g.stroke();
+      }
+      g.beginPath();
+      g.moveTo(sx + w * 0.8, bodyY);
+      g.lineTo(sx + w * 0.95, bodyY - 9);
+      g.stroke();
+      g.restore();
+    } else if (type === 'bikini') {
+      const bikCols = ['#e94560','#00b894','#6c5ce7','#fd79a8','#00cec9','#fdcb6e'];
+      const bikCol = bikCols[Math.floor(seed * 5) % bikCols.length];
+      this.drawCharacter(g, { x: sx, y: sy, w: w, h: h, palette: { shirt: bikCol, pants: bikCol }, walkPhase: phase, moving: true, time: o.time });
+    } else if (type === 'worker') {
+      this.drawCharacter(g, { x: sx, y: sy, w: w, h: h, palette: { shirt: '#0984e3', pants: '#2d3436' }, walkPhase: phase, moving: true, time: o.time });
+    } else if (type === 'flying') {
+      // Flying Toblerone or whiskey bottle with bob + fast wing flap
+      const bob = Math.sin(o.time * 0.004 + seed * 10) * 3;
+      const sy2 = sy + bob;
+      const isToblerone = seed < 0.5;
+      if (isToblerone) {
+        g.fillStyle = '#8B4513';
+        g.beginPath();
+        g.moveTo(sx + w/2, sy2);
+        g.lineTo(sx + w, sy2 + h);
+        g.lineTo(sx, sy2 + h);
+        g.fill();
+        g.fillStyle = '#ffd700';
+        g.font = '8px Arial';
+        g.textAlign = 'center';
+        g.fillText('T', sx + w/2, sy2 + h - 5);
+      } else {
+        g.fillStyle = '#d4a017';
+        rectRR(g, sx + w/2 - 6, sy2 + 8, 12, h - 8, 3);
+        g.fillStyle = '#8B4513';
+        rectRR(g, sx + w/2 - 4, sy2, 8, 10, 2);
+        g.fillStyle = '#fff';
+        g.fillRect(sx + w/2 - 5, sy2 + 15, 10, 8);
+      }
+      const wingFlap = Math.sin(o.time * 0.02 + seed * 10) * 6;
+      g.fillStyle = 'rgba(255,255,255,0.55)';
+      g.beginPath(); g.ellipse(sx - 5, sy2 + h/2 + wingFlap, 11, 5, -0.3, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.ellipse(sx + w + 5, sy2 + h/2 - wingFlap, 11, 5, 0.3, 0, Math.PI * 2); g.fill();
+    } else if (type === 'serverEnemy') {
+      const isRobot = seed < 0.5;
+      if (isRobot) {
+        // Robot with animated legs, blinking antenna and chest light
+        const bob = Math.abs(Math.sin(phase)) * 1.2;
+        const cx = sx + w / 2;
+        rectLimb(g, cx - 6, sy + h - 10 + bob, 9, 5, '#4a5568', Math.sin(phase + Math.PI) * 0.4, '#2d3436');
+        rectLimb(g, cx + 6, sy + h - 10 + bob, 9, 5, '#4a5568', Math.sin(phase) * 0.4, '#2d3436');
+        g.fillStyle = '#636e72';
+        rectRR(g, sx + 4, sy + 12 + bob, w - 8, h - 22, 4);
+        g.fillStyle = Math.sin(o.time * 0.005 + seed * 10) > 0 ? '#00b894' : '#0984e3';
+        g.fillRect(sx + 8, sy + 18 + bob, w - 16, 3);
+        g.fillStyle = '#b2bec3';
+        rectRR(g, sx + 6, sy + bob, w - 12, 14, 3);
+        g.fillStyle = '#e94560';
+        g.fillRect(sx + 9, sy + 4 + bob, 4, 4);
+        g.fillRect(sx + w - 13, sy + 4 + bob, 4, 4);
+        g.strokeStyle = '#636e72'; g.lineWidth = 2;
+        g.beginPath(); g.moveTo(cx, sy + bob); g.lineTo(cx, sy - 8 + bob); g.stroke();
+        g.fillStyle = Math.sin(o.time * 0.008) > 0 ? '#e94560' : '#ffd700';
+        g.beginPath(); g.arc(cx, sy - 8 + bob, 3, 0, Math.PI * 2); g.fill();
+      } else {
+        // Colleague
+        this.drawCharacter(g, { x: sx, y: sy, w: w, h: h, palette: { shirt: '#dfe6e9', pants: '#2d3436' }, walkPhase: phase, moving: true, time: o.time });
+      }
+    }
+  },
+
+  drawProjectile(g, o) {
+    const sx = o.x, sy = o.y;
+    g.save();
+    // Motion trail
+    const tmag = Math.sqrt(o.vx * o.vx + o.vy * o.vy) || 1;
+    g.strokeStyle = 'rgba(255,255,255,0.35)';
+    g.lineWidth = 3;
+    g.lineCap = 'round';
+    g.beginPath();
+    g.moveTo(sx - (o.vx / tmag) * 16, sy - (o.vy / tmag) * 16);
+    g.lineTo(sx, sy);
+    g.stroke();
+
+    if (o.type === 'snails') {
+      // Snail projectile
+      g.fillStyle = '#8B4513';
+      g.beginPath(); g.arc(sx, sy, 6, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#228B22';
+      g.beginPath(); g.arc(sx + 4, sy - 2, 3, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = '#8B4513'; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(sx - 4, sy + 3); g.lineTo(sx - 8, sy + 5); g.stroke();
+    } else if (o.type === 'pesticide') {
+      // Spray cloud
+      g.fillStyle = 'rgba(0,150,255,0.6)';
+      g.beginPath(); g.arc(sx, sy, 8, 0, Math.PI * 2); g.fill();
+      g.fillStyle = 'rgba(0,150,255,0.3)';
+      g.beginPath(); g.arc(sx + 3, sy - 3, 5, 0, Math.PI * 2); g.fill();
+    } else if (o.type === 'clothing') {
+      // T-shirt
+      g.fillStyle = '#e94560';
+      g.fillRect(sx - 6, sy - 4, 12, 10);
+      g.fillRect(sx - 9, sy - 4, 4, 6);
+      g.fillRect(sx + 5, sy - 4, 4, 6);
+    } else if (o.type === 'wrenches') {
+      // Spinning wrench
+      g.translate(sx, sy);
+      g.rotate((o.x + o.y) * 0.02);
+      g.strokeStyle = '#b2bec3'; g.lineWidth = 3;
+      g.beginPath(); g.moveTo(-6, -6); g.lineTo(6, 6); g.stroke();
+      g.fillStyle = '#636e72';
+      g.beginPath(); g.arc(-6, -6, 4, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.arc(6, 6, 4, 0, Math.PI * 2); g.fill();
+      g.translate(-sx, -sy);
+    } else if (o.type === 'banknotes') {
+      // Banknote
+      g.fillStyle = '#27ae60';
+      g.fillRect(sx - 8, sy - 4, 16, 8);
+      g.fillStyle = '#fff';
+      g.font = '6px Arial';
+      g.textAlign = 'center';
+      g.fillText('$', sx, sy + 2);
+    } else if (o.type === 'binary') {
+      // Binary code
+      g.fillStyle = '#00b894';
+      g.font = '10px monospace';
+      g.textAlign = 'center';
+      g.fillText(o.bits || '01', sx, sy + 3);
+    }
+    g.restore();
+  }
+};
+
+registerCharacterSkin('rectangles', RectangleSkin);
+setCharacterSkin('rectangles');
+// Future skins (detailed cartoon bodies, sprites, downloaded graphics, ...) can
+// be registered here and swapped at runtime with setCharacterSkin('their-name').
+
+// --- Skin implementation: "cartoon" (default theme) --------------------------
+// Cartoon-style humans built from canvas paths: jointed limbs with hands and
+// shoes, shaped torsos, hair and faces. Bikini women get an hourglass
+// silhouette, a proper two-piece bikini and hairstyles/colours derived from the
+// enemy's seed, so no extra engine data is needed for the variations.
+
+const CT_HAIR_STYLES = ['long', 'ponytail', 'bob', 'short', 'bun'];
+const CT_HAIR_COLORS = ['#2b1d12', '#6b4226', '#d4af37', '#111111', '#a0522d', '#c0392b', '#8e9aaf'];
+const CT_SKIN_TONES = ['#f5cba7', '#fad7b0', '#e0ac69', '#c68642'];
+const CT_BIK_COLS = ['#e94560', '#00b894', '#6c5ce7', '#fd79a8', '#00cec9', '#fdcb6e'];
+
+// Jointed limb segment from (x,y) at `angle` (0 = straight down), returns the end point
+function ctLimb(g, x, y, angle, len, width, color) {
+  const ex = x + Math.sin(angle) * len;
+  const ey = y + Math.cos(angle) * len;
+  g.strokeStyle = color;
+  g.lineWidth = width;
+  g.lineCap = 'round';
+  g.beginPath();
+  g.moveTo(x, y);
+  g.lineTo(ex, ey);
+  g.stroke();
+  return { x: ex, y: ey };
+}
+
+function ctShoe(g, x, y, color, size) {
+  g.fillStyle = color;
+  g.beginPath();
+  g.ellipse(x + size * 0.4, y + size * 0.25, size, size * 0.55, 0, 0, Math.PI * 2);
+  g.fill();
+}
+
+function ctHand(g, x, y, r, color) {
+  g.fillStyle = color;
+  g.beginPath();
+  g.arc(x, y, r, 0, Math.PI * 2);
+  g.fill();
+}
+
+// Simple face: eyes (offset toward facing), brows, smile
+function ctFace(g, cx, cy, hr, facing, woman) {
+  const ex = facing * hr * 0.22;
+  const eyeY = cy - hr * 0.12;
+  const eyeDx = hr * 0.34;
+  g.fillStyle = '#ffffff';
+  g.beginPath(); g.ellipse(cx - eyeDx + ex, eyeY, hr * 0.20, hr * 0.24, 0, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.ellipse(cx + eyeDx + ex, eyeY, hr * 0.20, hr * 0.24, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#2d3436';
+  g.beginPath(); g.arc(cx - eyeDx + ex * 1.3, eyeY, hr * 0.10, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.arc(cx + eyeDx + ex * 1.3, eyeY, hr * 0.10, 0, Math.PI * 2); g.fill();
+  if (woman) {
+    // lashes + lips
+    g.strokeStyle = '#2d3436'; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(cx - eyeDx + ex - hr * 0.2, eyeY - hr * 0.22); g.lineTo(cx - eyeDx + ex - hr * 0.32, eyeY - hr * 0.34); g.stroke();
+    g.beginPath(); g.moveTo(cx + eyeDx + ex + hr * 0.2, eyeY - hr * 0.22); g.lineTo(cx + eyeDx + ex + hr * 0.32, eyeY - hr * 0.34); g.stroke();
+    g.fillStyle = '#e17055';
+    g.beginPath(); g.ellipse(cx + ex * 0.6, cy + hr * 0.42, hr * 0.18, hr * 0.10, 0, 0, Math.PI * 2); g.fill();
+  } else {
+    g.strokeStyle = '#2d3436'; g.lineWidth = 1.4;
+    g.beginPath(); g.arc(cx + ex * 0.6, cy + hr * 0.28, hr * 0.30, 0.15 * Math.PI, 0.85 * Math.PI); g.stroke();
+  }
+}
+
+// Male cartoon body: shirt torso, pants legs, two-segment arms, hair cap.
+// opts: {skin, shirt, pants, hair, hat, glasses, bag, facing, pose, walkPhase, moving, time}
+function ctDrawMan(g, o, opts) {
+  const pose = opts.pose;
+  const w = o.w, h = o.h, x = o.x;
+  const cx = x + w / 2;
+  const facing = opts.facing || 1;
+  const skin = opts.skin, shirt = opts.shirt, pants = opts.pants, hair = opts.hair;
+
+  const hipY = o.y + h * 0.58 - pose.bob * 0.5;
+  const shoulderY = o.y + h * 0.26 - pose.bob;
+  const headR = h * 0.155;
+  const headY = o.y + h * 0.155 - pose.bob;
+
+  g.save();
+  if (pose.lean) {
+    g.translate(cx, o.y + h);
+    g.rotate(pose.lean * facing);
+    g.translate(-cx, -(o.y + h));
   }
 
-  const legA = Math.sin(phase) * swing;
-  const legB = Math.sin(phase + Math.PI) * swing;
-  const armA = Math.sin(phase + Math.PI) * swing * 0.8;
-  const armB = Math.sin(phase) * swing * 0.8;
+  // Legs (swing opposite each other), shoes at the feet
+  const legW = Math.max(3, w * 0.15);
+  const legLen = h * 0.42 + pose.bob * 0.5;
+  const hipDx = w * 0.15;
+  const legAngles = opts.moving ? [pose.swing, -pose.swing] : [0.04, -0.04];
+  for (let i = 0; i < 2; i++) {
+    const lx = cx + (i === 0 ? -hipDx : hipDx);
+    const foot = ctLimb(g, lx, hipY, legAngles[i], legLen, legW, pants);
+    ctShoe(g, foot.x, foot.y, '#2d3436', legW * 0.75);
+  }
 
-  // Back limbs (slightly darker for depth)
-  drawLimb(cx - 3 * k, hipY + bob, legLen, 6 * k, shade(c.pants), legB, '#1a1a1a');
-  drawLimb(cx - w * 0.32, shoulderY + bob + 2 * k, armLen, 5 * k, shade(c.skin), armA, null);
+  // Torso: shoulders wider than waist (male trapezoid), rounded
+  const shW = w * 0.42, waistW = w * 0.30;
+  g.fillStyle = shirt;
+  g.beginPath();
+  g.moveTo(cx - shW, shoulderY + h * 0.03);
+  g.quadraticCurveTo(cx - shW - 1.5, hipY - h * 0.10, cx - waistW, hipY);
+  g.lineTo(cx + waistW, hipY);
+  g.quadraticCurveTo(cx + shW + 1.5, hipY - h * 0.10, cx + shW, shoulderY + h * 0.03);
+  g.quadraticCurveTo(cx, shoulderY - h * 0.02, cx - shW, shoulderY + h * 0.03);
+  g.closePath();
+  g.fill();
+  // Belt
+  g.fillStyle = shade(pants, 0.6);
+  g.fillRect(cx - waistW, hipY - 2.5, waistW * 2, 3);
 
-  // Torso
-  ctx.fillStyle = c.shirt;
-  rr(cx - w * 0.34, shoulderY + bob, w * 0.68, hipY - shoulderY + 4, 5);
-  // Collar highlight
-  ctx.fillStyle = 'rgba(255,255,255,0.25)';
-  rr(cx - 4 * k + facing * 2 * k, shoulderY + bob, 8 * k, 6 * k, 2 * k);
+  // Arms: shirt sleeve + skin forearm + hand, swinging opposite the legs
+  const armW = Math.max(3, w * 0.13);
+  const armLen = h * 0.34;
+  const armAngles = opts.moving ? [-pose.swing * 0.8, pose.swing * 0.8] : [0.08, -0.08];
+  for (let i = 0; i < 2; i++) {
+    const ax = cx + (i === 0 ? -shW * 0.92 : shW * 0.92);
+    const a = armAngles[i];
+    const midA = a * 0.9;
+    const elbow = ctLimb(g, ax, shoulderY + h * 0.05, midA, armLen * 0.45, armW, shirt);
+    const hand = ctLimb(g, elbow.x, elbow.y, a, armLen * 0.55, armW * 0.8, skin);
+    ctHand(g, hand.x, hand.y, armW * 0.62, skin);
+    if (opts.bag && i === 1) {
+      // shopping bag in the right hand
+      g.fillStyle = '#b33939';
+      g.fillRect(hand.x - 4, hand.y + 1, 9, 10);
+      g.strokeStyle = '#7c2d2d'; g.lineWidth = 1;
+      g.beginPath(); g.arc(hand.x + 0.5, hand.y + 1, 3.5, Math.PI, 0); g.stroke();
+    }
+  }
 
-  // Front limbs
-  drawLimb(cx + 3 * k, hipY + bob, legLen, 6 * k, c.pants, legA, '#1a1a1a');
-  drawLimb(cx + w * 0.32, shoulderY + bob + 2 * k, armLen, 5 * k, c.skin, armB, null);
+  // Neck + head + hair cap
+  g.fillStyle = skin;
+  g.fillRect(cx - h * 0.045, headY + headR * 0.6, h * 0.09, h * 0.06);
+  g.beginPath(); g.arc(cx, headY, headR, 0, Math.PI * 2); g.fill();
+  g.fillStyle = hair;
+  g.beginPath();
+  g.arc(cx, headY - headR * 0.18, headR * 1.02, Math.PI * 0.95, Math.PI * 2.05);
+  g.closePath();
+  g.fill();
+  g.fillRect(cx - headR * 1.02, headY - headR * 0.25, headR * 0.30, headR * 0.55);
+  g.fillRect(cx + headR * 0.72, headY - headR * 0.25, headR * 0.30, headR * 0.55);
 
-  // Head
-  const headY = shoulderY - 8 * k + bob;
-  ctx.fillStyle = c.skin;
-  ctx.beginPath();
-  ctx.arc(cx, headY, 9 * k, 0, Math.PI * 2);
+  if (opts.hat) {
+    // yellow hard hat (factory worker)
+    g.fillStyle = '#fdcb6e';
+    g.beginPath(); g.arc(cx, headY - headR * 0.25, headR * 1.05, Math.PI, 0); g.closePath(); g.fill();
+    g.fillRect(cx - headR * 1.25, headY - headR * 0.30, headR * 2.5, headR * 0.28);
+    g.fillStyle = '#f39c12';
+    g.fillRect(cx - headR * 0.12, headY - headR * 1.25, headR * 0.24, headR * 0.95);
+  }
+
+  ctFace(g, cx, headY, headR, facing, false);
+
+  if (opts.glasses) {
+    g.strokeStyle = '#2d3436'; g.lineWidth = 1.2;
+    const ex = facing * headR * 0.22;
+    g.beginPath(); g.arc(cx - headR * 0.34 + ex, headY - headR * 0.12, headR * 0.26, 0, Math.PI * 2); g.stroke();
+    g.beginPath(); g.arc(cx + headR * 0.34 + ex, headY - headR * 0.12, headR * 0.26, 0, Math.PI * 2); g.stroke();
+    g.beginPath(); g.moveTo(cx - headR * 0.08 + ex, headY - headR * 0.12); g.lineTo(cx + headR * 0.08 + ex, headY - headR * 0.12); g.stroke();
+  }
+
+  g.restore();
+}
+
+// Feminine cartoon body: hourglass torso (narrow shoulders, waist, wider hips),
+// two-piece bikini, thin swinging legs, variable hairstyle.
+// opts: {skin, hair, hairStyle, top, bottom, facing, pose, moving, time}
+function ctDrawWoman(g, o, opts) {
+  const pose = opts.pose;
+  const w = o.w, h = o.h, x = o.x;
+  const cx = x + w / 2;
+  const facing = opts.facing || 1;
+  const skin = opts.skin, hair = opts.hair, top = opts.top, bottom = opts.bottom;
+
+  const hipY = o.y + h * 0.56 - pose.bob * 0.5;
+  const chestY = o.y + h * 0.34 - pose.bob;
+  const shoulderY = o.y + h * 0.27 - pose.bob;
+  const headR = h * 0.14;
+  const headY = o.y + h * 0.145 - pose.bob;
+
+  g.save();
+  if (pose.lean) {
+    g.translate(cx, o.y + h);
+    g.rotate(pose.lean * facing);
+    g.translate(-cx, -(o.y + h));
+  }
+
+  // Hair BEHIND the body (long styles fall down the back)
+  g.fillStyle = hair;
+  if (opts.hairStyle === 'long') {
+    g.beginPath();
+    g.moveTo(cx - headR * 1.15, headY - headR * 0.2);
+    g.quadraticCurveTo(cx - headR * 1.5, headY + h * 0.28, cx - headR * 0.85, headY + h * 0.34);
+    g.lineTo(cx + headR * 0.85, headY + h * 0.34);
+    g.quadraticCurveTo(cx + headR * 1.5, headY + h * 0.28, cx + headR * 1.15, headY - headR * 0.2);
+    g.closePath();
+    g.fill();
+  } else if (opts.hairStyle === 'ponytail') {
+    g.beginPath();
+    g.ellipse(cx - facing * headR * 1.15, headY + headR * 0.9, headR * 0.5, headR * 1.15, facing * 0.5, 0, Math.PI * 2);
+    g.fill();
+  } else if (opts.hairStyle === 'bob') {
+    g.beginPath(); g.arc(cx, headY + headR * 0.15, headR * 1.22, 0, Math.PI * 2); g.fill();
+  }
+
+  // Legs (thin, swinging), small feet
+  const legW = Math.max(2.5, w * 0.105);
+  const legLen = h * 0.44 + pose.bob * 0.5;
+  const hipDx = w * 0.15;
+  const legAngles = opts.moving ? [pose.swing, -pose.swing] : [0.03, -0.03];
+  for (let i = 0; i < 2; i++) {
+    const lx = cx + (i === 0 ? -hipDx : hipDx);
+    ctLimb(g, lx, hipY + h * 0.02, legAngles[i], legLen, legW, skin);
+    ctShoe(g, cx + (i === 0 ? -hipDx : hipDx) + Math.sin(legAngles[i]) * legLen, hipY + h * 0.02 + Math.cos(legAngles[i]) * legLen, '#e17055', legW * 0.7);
+  }
+
+  // Hourglass torso: narrow shoulders -> waist -> wider hips, bare skin
+  const shW = w * 0.30, waistW = w * 0.235, hipW = w * 0.42;
+  g.fillStyle = skin;
+  g.beginPath();
+  g.moveTo(cx - shW, shoulderY + h * 0.02);
+  g.quadraticCurveTo(cx - waistW - 1, chestY + h * 0.10, cx - waistW, hipY - h * 0.14);
+  g.quadraticCurveTo(cx - hipW - 1.5, hipY - h * 0.04, cx - hipW * 0.85, hipY + h * 0.04);
+  g.lineTo(cx + hipW * 0.85, hipY + h * 0.04);
+  g.quadraticCurveTo(cx + hipW + 1.5, hipY - h * 0.04, cx + waistW, hipY - h * 0.14);
+  g.quadraticCurveTo(cx + waistW + 1, chestY + h * 0.10, cx + shW, shoulderY + h * 0.02);
+  g.quadraticCurveTo(cx, shoulderY - h * 0.015, cx - shW, shoulderY + h * 0.02);
+  g.closePath();
+  g.fill();
+
+  // Bikini bottom: waistband across hips, tapering to NARROW leg openings
+  const py = hipY - h * 0.05;
+  const ph = h * 0.155;
+  g.fillStyle = bottom;
+  g.beginPath();
+  g.moveTo(cx - hipW * 0.88, py);
+  g.lineTo(cx + hipW * 0.88, py);
+  g.quadraticCurveTo(cx + hipW * 0.72, py + ph * 0.72, cx + w * 0.085, py + ph);
+  g.quadraticCurveTo(cx, py + ph * 0.52, cx - w * 0.085, py + ph);
+  g.quadraticCurveTo(cx - hipW * 0.72, py + ph * 0.72, cx - hipW * 0.88, py);
+  g.closePath();
+  g.fill();
+
+  // Bikini top: band + two cups
+  g.fillStyle = top;
+  g.fillRect(cx - shW * 0.95, chestY - h * 0.015, shW * 1.9, h * 0.045);
+  g.beginPath(); g.ellipse(cx - w * 0.13, chestY + h * 0.015, w * 0.125, h * 0.055, 0, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.ellipse(cx + w * 0.13, chestY + h * 0.015, w * 0.125, h * 0.055, 0, 0, Math.PI * 2); g.fill();
+  // straps over the shoulders
+  g.strokeStyle = top; g.lineWidth = 1.6;
+  g.beginPath(); g.moveTo(cx - w * 0.13, chestY - h * 0.01); g.lineTo(cx - shW * 0.8, shoulderY); g.stroke();
+  g.beginPath(); g.moveTo(cx + w * 0.13, chestY - h * 0.01); g.lineTo(cx + shW * 0.8, shoulderY); g.stroke();
+
+  // Arms (thin, skin) swinging opposite the legs, hands
+  const armW = Math.max(2.5, w * 0.095);
+  const armLen = h * 0.36;
+  const armAngles = opts.moving ? [-pose.swing * 0.8, pose.swing * 0.8] : [0.07, -0.07];
+  for (let i = 0; i < 2; i++) {
+    const ax = cx + (i === 0 ? -shW * 0.95 : shW * 0.95);
+    const a = armAngles[i];
+    const elbow = ctLimb(g, ax, shoulderY + h * 0.03, a * 0.9, armLen * 0.45, armW, skin);
+    const hand = ctLimb(g, elbow.x, elbow.y, a, armLen * 0.55, armW * 0.85, skin);
+    ctHand(g, hand.x, hand.y, armW * 0.6, skin);
+  }
+
+  // Neck + head + hair front (fringe/bun depending on style)
+  g.fillStyle = skin;
+  g.fillRect(cx - h * 0.04, headY + headR * 0.6, h * 0.08, h * 0.055);
+  g.beginPath(); g.arc(cx, headY, headR, 0, Math.PI * 2); g.fill();
+  g.fillStyle = hair;
+  g.beginPath();
+  g.arc(cx, headY - headR * 0.15, headR * 1.06, Math.PI * 0.9, Math.PI * 2.1);
+  g.closePath();
+  g.fill();
+  if (opts.hairStyle === 'bun') {
+    g.beginPath(); g.arc(cx, headY - headR * 1.15, headR * 0.45, 0, Math.PI * 2); g.fill();
+  } else if (opts.hairStyle === 'short') {
+    g.fillRect(cx - headR * 1.0, headY - headR * 0.2, headR * 0.28, headR * 0.6);
+    g.fillRect(cx + headR * 0.72, headY - headR * 0.2, headR * 0.28, headR * 0.6);
+  }
+
+  ctFace(g, cx, headY, headR, facing, true);
+
+  g.restore();
+}
+
+const CartoonSkin = {
+  name: 'cartoon',
+
+  // Walk-cycle pose: bigger swing + bounce when running; subtle idle breathing.
+  animateMovement(o) {
+    const moving = !!o.moving;
+    const running = !!o.running;
+    const amp = moving ? (running ? 1.45 : 1.0) : 0;
+    return {
+      bob: moving
+        ? Math.abs(Math.sin(o.walkPhase)) * (running ? 3.2 : 2.1)
+        : Math.sin((o.time || 0) * 0.003) * 0.7,
+      swing: Math.sin(o.walkPhase) * 0.55 * amp,
+      lean: running ? 0.10 : 0,
+      amp: amp
+    };
+  },
+
+  // Same dash feel as the rectangle theme (engine-level dodge, not body art)
+  animateDodge(o) {
+    return { ghostAlpha: 0.28, ghostX: -o.dx * 18, ghostY: -o.dy * 18, lean: o.dx * 0.3 };
+  },
+
+  // Same death transforms as the rectangle theme, so both themes behave alike
+  animateDeath(o) {
+    if (o.kind === 'player') {
+      return { rotate: o.timer * 0.15, alpha: 0.5 + 0.5 * Math.sin(o.timer * 0.3), scale: 1 };
+    }
+    if (o.kind === 'boss') {
+      const dk = Math.min(1, o.timer / (o.maxTime || 600));
+      return { rotate: o.timer * 0.06, alpha: Math.max(0, 1 - dk * 1.1), scale: Math.max(0.4, 1 - dk * 0.5) };
+    }
+    const dk = Math.min(1, o.timer / (o.maxTime || 300));
+    return { rotate: o.timer * 0.12, alpha: Math.max(0, 1 - dk * 1.2), scale: Math.max(0.3, 1 - dk * 0.7) };
+  },
+
+  drawCharacter(g, o) {
+    const pose = this.animateMovement(o);
+    const pal = o.palette || {};
+    if (o.build === 'female') {
+      // Pub women etc.: dress colour doubles as bikini top/bottom colours
+      this.drawWomanBody(g, o, pose, {
+        pose: pose,
+        skin: pal.skin || '#f5cba7',
+        hair: pal.hair || '#2b1d12',
+        hairStyle: (o.hairLen || 0) > 8 ? 'long' : 'bob',
+        top: pal.shirt || pal.skin || '#e94560',
+        bottom: pal.pants || pal.shirt || '#e94560',
+        facing: o.facing, moving: o.moving, time: o.time
+      });
+    } else {
+      this.drawManBody(g, o, pose, {
+        pose: pose,
+        skin: pal.skin || '#f5cba7',
+        shirt: pal.shirt || pal.skin || '#3498db',
+        pants: pal.pants || '#2c3e50',
+        hair: pal.hair || '#2b1d12',
+        facing: o.facing, moving: o.moving, running: o.running, time: o.time
+      });
+    }
+  },
+
+  drawManBody(g, o, pose, opts) { ctDrawMan(g, o, opts); },
+  drawWomanBody(g, o, pose, opts) { ctDrawWoman(g, o, opts); },
+
+  drawEnemy(g, o) {
+    const type = o.type;
+    const phase = o.walkPhase || 0;
+    const seed = o.seed || 0;
+    const w = o.w, h = o.h, sx = o.x, sy = o.y;
+    const pose = this.animateMovement({ walkPhase: phase, moving: true, running: false, time: o.time });
+
+    if (type === 'shopper') {
+      const shirt = ['#e74c3c','#3498db','#9b59b6','#e67e22'][Math.floor(seed * 4) % 4];
+      ctDrawMan(g, { x: sx, y: sy, w, h }, {
+        pose: pose, skin: CT_SKIN_TONES[Math.floor(seed * 9) % CT_SKIN_TONES.length],
+        shirt: shirt, pants: '#2c3e50',
+        hair: CT_HAIR_COLORS[Math.floor(seed * 7 + 2) % CT_HAIR_COLORS.length],
+        facing: 1, moving: true, bag: true, time: o.time
+      });
+    } else if (type === 'ant') {
+      // Sideways ant: body parallel to the ground, head toward the facing
+      // direction, six animated legs, twitching antennae and a little eye.
+      // Anchored to the bottom of the box so it walks ON the ground.
+      const k = w / 42;
+      const f = (o.facing || 1) >= 0 ? 1 : -1;
+      const botY = sy + h;
+      g.save();
+      g.translate(sx + w / 2, botY);
+      g.scale(f, 1);
+      g.translate(-(sx + w / 2), -botY);
+      const bob = Math.abs(Math.sin(phase)) * 1.2 * k;
+      const bodyY = botY - 11 * k - bob;
+      // Six legs planted on the ground, alternating lift
+      g.strokeStyle = '#1a1a1a';
+      g.lineWidth = 1.6 * k;
+      for (let i = 0; i < 3; i++) {
+        const lift = Math.max(0, Math.sin(phase * 2 + i * 2.1)) * 2.5 * k;
+        const ax = sx + w * (0.34 + i * 0.13);
+        g.beginPath();
+        g.moveTo(ax, bodyY + 3 * k);
+        g.lineTo(ax - (5 - i * 2) * k, botY - lift);
+        g.stroke();
+        g.beginPath();
+        g.moveTo(ax + 2 * k, bodyY + 3 * k);
+        g.lineTo(ax + (7 - i * 2) * k, botY - lift);
+        g.stroke();
+      }
+      g.fillStyle = '#1a1a1a';
+      // Abdomen (rear), waist, thorax, head (front)
+      g.beginPath(); g.ellipse(sx + w * 0.26, bodyY, w * 0.2, w * 0.135, 0, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.ellipse(sx + w * 0.46, bodyY - 0.5 * k, w * 0.075, w * 0.085, 0, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.ellipse(sx + w * 0.58, bodyY - 1 * k, w * 0.1, w * 0.105, 0, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.arc(sx + w * 0.74, bodyY - 1.5 * k, w * 0.105, 0, Math.PI * 2); g.fill();
+      // Antennae reaching forward, twitching
+      const ant = Math.sin((o.time || 0) * 0.006 + seed * 10) * 3 * k;
+      const hx = sx + w * 0.78, hy = bodyY - 3 * k;
+      g.beginPath();
+      g.moveTo(hx, hy);
+      g.quadraticCurveTo(hx + 7 * k, hy - 6 * k, hx + 11 * k + ant, hy - 7 * k);
+      g.stroke();
+      g.beginPath();
+      g.moveTo(hx, hy + 1.5 * k);
+      g.quadraticCurveTo(hx + 8 * k, hy - 2 * k, hx + 12 * k - ant, hy - 3 * k);
+      g.stroke();
+      // Little eye
+      g.fillStyle = '#fff';
+      g.beginPath(); g.arc(sx + w * 0.77, bodyY - 2.5 * k, 1.6 * k, 0, Math.PI * 2); g.fill();
+      g.restore();
+    } else if (type === 'bikini') {
+      // Feminine woman: hourglass body, two-piece bikini, variable hair/style/tones
+      const top = CT_BIK_COLS[Math.floor(seed * 5) % CT_BIK_COLS.length];
+      const bottom = CT_BIK_COLS[Math.floor(seed * 5 + 3) % CT_BIK_COLS.length];
+      ctDrawWoman(g, { x: sx, y: sy, w, h }, {
+        pose: pose,
+        skin: CT_SKIN_TONES[Math.floor(seed * 11 + 4) % CT_SKIN_TONES.length],
+        hair: o.isBoss ? CT_HAIR_COLORS[Math.floor(seed * 5) % 5]
+                       : CT_HAIR_COLORS[Math.floor(seed * 7 + 1) % CT_HAIR_COLORS.length],
+        hairStyle: o.isBoss ? 'long'
+                            : CT_HAIR_STYLES[Math.floor(seed * 5) % CT_HAIR_STYLES.length],
+        top: top, bottom: bottom, isBoss: !!o.isBoss,
+        facing: 1, moving: true, time: o.time
+      });
+    } else if (type === 'worker') {
+      ctDrawMan(g, { x: sx, y: sy, w, h }, {
+        pose: pose, skin: CT_SKIN_TONES[Math.floor(seed * 9) % CT_SKIN_TONES.length],
+        shirt: '#0984e3', pants: '#2d3436',
+        hair: '#2b1d12', facing: 1, moving: true, hat: true, time: o.time
+      });
+    } else if (type === 'flying') {
+      // Flying Toblerone or whiskey bottle with bob + fast wing flap
+      const bob = Math.sin(o.time * 0.004 + seed * 10) * 3;
+      const sy2 = sy + bob;
+      const isToblerone = seed < 0.5;
+      if (isToblerone) {
+        g.fillStyle = '#8B4513';
+        g.beginPath();
+        g.moveTo(sx + w/2, sy2);
+        g.lineTo(sx + w, sy2 + h);
+        g.lineTo(sx, sy2 + h);
+        g.closePath();
+        g.fill();
+        g.fillStyle = '#ffd700';
+        g.font = '8px Arial';
+        g.textAlign = 'center';
+        g.fillText('T', sx + w/2, sy2 + h - 5);
+      } else {
+        g.fillStyle = '#d4a017';
+        rectRR(g, sx + w/2 - 6, sy2 + 8, 12, h - 8, 3);
+        g.fillStyle = '#8B4513';
+        rectRR(g, sx + w/2 - 4, sy2, 8, 10, 2);
+        g.fillStyle = '#fff';
+        g.fillRect(sx + w/2 - 5, sy2 + 15, 10, 8);
+      }
+      const wingFlap = Math.sin(o.time * 0.02 + seed * 10) * 6;
+      g.fillStyle = 'rgba(255,255,255,0.55)';
+      g.beginPath(); g.ellipse(sx - 5, sy2 + h/2 + wingFlap, 11, 5, -0.3, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.ellipse(sx + w + 5, sy2 + h/2 - wingFlap, 11, 5, 0.3, 0, Math.PI * 2); g.fill();
+    } else if (type === 'serverEnemy') {
+      const isRobot = seed < 0.5;
+      if (isRobot) {
+        // Cartoon robot: rounded metal body, screen face, blinking antenna light
+        const bob = Math.abs(Math.sin(phase)) * 1.2;
+        const cx = sx + w / 2;
+        rectLimb(g, cx - 6, sy + h - 10 + bob, 9, 5, '#4a5568', Math.sin(phase + Math.PI) * 0.4, '#2d3436');
+        rectLimb(g, cx + 6, sy + h - 10 + bob, 9, 5, '#4a5568', Math.sin(phase) * 0.4, '#2d3436');
+        g.fillStyle = '#636e72';
+        rectRR(g, sx + 4, sy + 12 + bob, w - 8, h - 22, 6);
+        g.fillStyle = '#dfe6e9';
+        rectRR(g, sx + 8, sy + 17 + bob, w - 16, 10, 4);
+        g.fillStyle = Math.sin(o.time * 0.005 + seed * 10) > 0 ? '#00b894' : '#0984e3';
+        g.fillRect(sx + 11, sy + 20 + bob, 5, 4);
+        g.fillRect(sx + w - 16, sy + 20 + bob, 5, 4);
+        g.fillStyle = '#b2bec3';
+        rectRR(g, sx + 6, sy + bob, w - 12, 14, 5);
+        g.fillStyle = '#e94560';
+        g.fillRect(sx + 10, sy + 4 + bob, 4, 4);
+        g.fillRect(sx + w - 14, sy + 4 + bob, 4, 4);
+        g.strokeStyle = '#636e72'; g.lineWidth = 2;
+        g.beginPath(); g.moveTo(cx, sy + bob); g.lineTo(cx, sy - 8 + bob); g.stroke();
+        g.fillStyle = Math.sin(o.time * 0.008) > 0 ? '#e94560' : '#ffd700';
+        g.beginPath(); g.arc(cx, sy - 8 + bob, 3, 0, Math.PI * 2); g.fill();
+      } else {
+        // Colleague with glasses
+        ctDrawMan(g, { x: sx, y: sy, w, h }, {
+          pose: pose, skin: CT_SKIN_TONES[Math.floor(seed * 9) % CT_SKIN_TONES.length],
+          shirt: '#dfe6e9', pants: '#2d3436',
+          hair: CT_HAIR_COLORS[Math.floor(seed * 7 + 5) % CT_HAIR_COLORS.length],
+          facing: 1, moving: true, glasses: true, time: o.time
+        });
+      }
+    }
+  },
+
+  // Weapon projectile visuals are shared across themes (they belong to the
+  // character's weapon, not to the body-art theme).
+  drawProjectile(g, o) {
+    return RectangleSkin.drawProjectile(g, o);
+  }
+};
+
+registerCharacterSkin('cartoon', CartoonSkin);
+setCharacterSkin('cartoon'); // cartoon is the default theme; key 2 -> rectangles
+
+// --- Skin implementation: "vector" (extracted from the csiga_project_qwen4
+// design): clean vector humanoids — ground shadow, stroked swinging limbs,
+// rounded torso, circular head with arc hair / hard hat; separate woman, ant,
+// robot, chocolate-bar and bottle renderers. Third theme: key 3.
+
+const VEC_BIK_COLS = ['#ff7ab6', '#e84393', '#fd79a8', '#ff7675', '#e67e22', '#6c5ce7'];
+const VEC_HAIR_COLS = ['#5b3a1e', '#1d1d1d', '#d4af37', '#8e44ad', '#c0392b', '#e67e22', '#95a5a6'];
+const VEC_SHIRT_COLS = ['#e07a5f', '#81b29a', '#e74c3c', '#3498db', '#f39c12', '#9b59b6'];
+const VEC_SKIN = '#e8b48c';
+
+function vsStroke(g, x1, y1, x2, y2, width, color) {
+  g.strokeStyle = color;
+  g.lineWidth = width;
+  g.lineCap = 'round';
+  g.beginPath();
+  g.moveTo(x1, y1);
+  g.lineTo(x2, y2);
+  g.stroke();
+}
+
+function vsShadow(g, cx, y, rx, ry) {
+  g.fillStyle = 'rgba(0,0,0,0.25)';
+  g.beginPath();
+  g.ellipse(cx, y, rx, ry, 0, 0, Math.PI * 2);
+  g.fill();
+}
+
+// Generic vector humanoid: shadow, stroked swinging legs, rounded torso,
+// stroked arms, circular head, optional arc hair and hard hat.
+function vsHumanoid(g, x, y, w, h, colors, o) {
+  o = o || {};
+  const cx = x + w / 2;
+  const swing = Math.sin(o.walkPhase || 0) * (o.moving ? 8 * (o.running ? 1.3 : 1) : 0);
+  vsShadow(g, cx, y + h, w * 0.5, 7);
+  vsStroke(g, cx - 6, y + h * 0.62, cx - 6 + swing, y + h, 8, colors.legs);
+  vsStroke(g, cx + 6, y + h * 0.62, cx + 6 - swing, y + h, 8, colors.legs);
+  g.fillStyle = colors.body;
+  rectRR(g, cx - w * 0.34, y + h * 0.26, w * 0.68, h * 0.4, 8);
+  const armColor = colors.arms || colors.body;
+  const armSwing = o.facing ? -o.facing * 10 : 0;
+  vsStroke(g, cx - w * 0.32, y + h * 0.32, cx - w * 0.5, y + h * 0.55 + swing * 0.4, 7, armColor);
+  vsStroke(g, cx + w * 0.32, y + h * 0.32, cx + w * 0.5, y + h * 0.55 - swing * 0.4 + armSwing * 0.2, 7, armColor);
+  g.fillStyle = colors.skin;
+  g.beginPath();
+  g.arc(cx, y + h * 0.16, w * 0.24, 0, Math.PI * 2);
+  g.fill();
+  if (colors.hat) {
+    g.fillStyle = colors.hat;
+    g.beginPath();
+    g.arc(cx, y + h * 0.12, w * 0.26, Math.PI, 0);
+    g.fill();
+    g.fillRect(cx - w * 0.3, y + h * 0.11, w * 0.6, 4);
+  }
+  if (colors.hair) {
+    g.fillStyle = colors.hair;
+    g.beginPath();
+    g.arc(cx, y + h * 0.13, w * 0.26, Math.PI * 1.05, Math.PI * 1.95);
+    g.fill();
+  }
+}
+
+// Vector woman (bikini enemies / pub women): skin limbs, two-piece bikini,
+// skin torso, head, arc hair. Leg swing is subtle while moving.
+function vsWoman(g, x, y, w, h, o) {
+  o = o || {};
+  const cx = x + w / 2;
+  const skin = o.skin || VEC_SKIN;
+  const swing = Math.sin(o.walkPhase || 0) * (o.moving ? 4 : 0);
+  g.fillStyle = 'rgba(0,0,0,0.22)';
+  g.beginPath();
+  g.ellipse(cx, y + h, w * 0.45, 6, 0, 0, Math.PI * 2);
+  g.fill();
+  vsStroke(g, cx - 6, y + h * 0.58, cx - 8 + swing, y + h, 7, skin);
+  vsStroke(g, cx + 6, y + h * 0.58, cx + 8 - swing, y + h, 7, skin);
+  vsStroke(g, cx - w * 0.3, y + h * 0.34, cx - w * 0.55, y + h * 0.5, 7, skin);
+  vsStroke(g, cx + w * 0.3, y + h * 0.34, cx + w * 0.55, y + h * 0.5, 7, skin);
+  g.fillStyle = o.top || '#ff7ab6';
+  rectRR(g, cx - w * 0.26, y + h * 0.3, w * 0.52, h * 0.14, 5);
+  g.fillStyle = o.bottom || o.top || '#ff7ab6';
+  rectRR(g, cx - w * 0.24, y + h * 0.48, w * 0.48, h * 0.12, 5);
+  g.fillStyle = skin;
+  rectRR(g, cx - w * 0.22, y + h * 0.24, w * 0.44, h * 0.26, 8);
+  g.beginPath();
+  g.arc(cx, y + h * 0.15, w * 0.22, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = o.hair || '#5b3a1e';
+  if (o.isBoss) {
+    // Boss: long flowing hair (back strands + full cap) so it reads as hair
+    g.beginPath();
+    g.moveTo(cx - w * 0.30, y + h * 0.10);
+    g.quadraticCurveTo(cx - w * 0.42, y + h * 0.42, cx - w * 0.22, y + h * 0.52);
+    g.lineTo(cx + w * 0.22, y + h * 0.52);
+    g.quadraticCurveTo(cx + w * 0.42, y + h * 0.42, cx + w * 0.30, y + h * 0.10);
+    g.closePath();
+    g.fill();
+    g.beginPath();
+    g.arc(cx, y + h * 0.12, w * 0.30, Math.PI * 0.85, Math.PI * 2.15);
+    g.fill();
+  } else {
+    g.beginPath();
+    g.arc(cx, y + h * 0.13, w * 0.26, Math.PI * 0.9, Math.PI * 2.1);
+    g.fill();
+  }
+}
+
+function vsAnt(g, x, y, w, h, color, facing, phase) {
+  // Sideways ant: body parallel to the ground, head toward the facing side,
+  // six legs planted on the bottom of the box, antennae forward, little eye.
+  const f = (facing || 1) >= 0 ? 1 : -1;
+  const ph = phase || 0;
+  const cx = x + w / 2;
+  const botY = y + h;
+  vsShadow(g, cx, botY, w * 0.4, 5);
+  g.save();
+  g.translate(cx, botY);
+  g.scale(f, 1);
+  g.translate(-cx, -botY);
+  const k = w / 42;
+  const bob = Math.abs(Math.sin(ph)) * 1.2 * k;
+  const bodyY = botY - 11 * k - bob;
+  // Legs planted on the ground, alternating lift
+  g.strokeStyle = color;
+  g.lineWidth = 2 * k;
+  for (let i = 0; i < 3; i++) {
+    const lift = Math.max(0, Math.sin(ph * 2 + i * 2.1)) * 2.5 * k;
+    const ax = x + w * (0.34 + i * 0.13);
+    g.beginPath(); g.moveTo(ax, bodyY + 3 * k); g.lineTo(ax - (5 - i * 2) * k, botY - lift); g.stroke();
+    g.beginPath(); g.moveTo(ax + 2 * k, bodyY + 3 * k); g.lineTo(ax + (7 - i * 2) * k, botY - lift); g.stroke();
+  }
+  g.fillStyle = color;
+  // Abdomen (rear), waist, thorax, head (front)
+  g.beginPath(); g.ellipse(x + w * 0.26, bodyY, w * 0.2, w * 0.135, 0, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.ellipse(x + w * 0.46, bodyY - 0.5 * k, w * 0.075, w * 0.085, 0, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.ellipse(x + w * 0.58, bodyY - 1 * k, w * 0.1, w * 0.105, 0, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.arc(x + w * 0.74, bodyY - 1.5 * k, w * 0.105, 0, Math.PI * 2); g.fill();
+  // Antennae forward
+  g.lineWidth = 1.8 * k;
+  g.beginPath();
+  g.moveTo(x + w * 0.78, bodyY - 3 * k);
+  g.quadraticCurveTo(x + w * 0.85, bodyY - 9 * k, x + w * 0.92, bodyY - 9 * k);
+  g.stroke();
+  g.beginPath();
+  g.moveTo(x + w * 0.78, bodyY - 1.5 * k);
+  g.quadraticCurveTo(x + w * 0.87, bodyY - 5 * k, x + w * 0.95, bodyY - 5.5 * k);
+  g.stroke();
+  // Little eye
+  g.fillStyle = '#fff';
+  g.beginPath(); g.arc(x + w * 0.77, bodyY - 2.5 * k, 1.7 * k, 0, Math.PI * 2); g.fill();
+  g.restore();
+}
+
+function vsRobot(g, x, y, w, h, walkPhase) {
+  const swing = Math.sin(walkPhase || 0) * 3;
+  vsStroke(g, x + w * 0.25, y + h * 0.72, x + w * 0.2 - swing, y + h, 6, '#8d99b5');
+  vsStroke(g, x + w * 0.75, y + h * 0.72, x + w * 0.8 + swing, y + h, 6, '#8d99b5');
+  g.fillStyle = '#8d99b5';
+  rectRR(g, x + w * 0.2, y + h * 0.22, w * 0.6, h * 0.5, 6);
+  rectRR(g, x + w * 0.28, y, w * 0.44, h * 0.22, 6);
+  g.fillStyle = '#ff4d6d';
+  g.fillRect(x + w * 0.34, y + h * 0.08, w * 0.1, 6);
+  g.fillRect(x + w * 0.56, y + h * 0.08, w * 0.1, 6);
+}
+
+function vsChocolateBar(g, x, y, w, h, label) {
+  g.fillStyle = '#4a2c17';
+  rectRR(g, x, y, w, h, 4);
+  g.strokeStyle = 'rgba(0,0,0,0.35)';
+  g.lineWidth = 2;
+  for (let i = 1; i < 3; i++) {
+    g.beginPath();
+    g.moveTo(x + (w / 3) * i, y); g.lineTo(x + (w / 3) * i, y + h);
+    g.moveTo(x, y + (h / 2) * i); g.lineTo(x + w, y + (h / 2) * i);
+    g.stroke();
+  }
+  g.fillStyle = '#d9b45b';
+  g.font = 'bold 9px Arial';
+  g.textAlign = 'center';
+  g.fillText(label || 'TOBLERONE', x + w / 2, y + h + 12);
+}
+
+function vsBottle(g, x, y, w, h, color) {
+  g.fillStyle = color;
+  rectRR(g, x + w * 0.25, y + h * 0.25, w * 0.5, h * 0.75, 5);
+  g.fillRect(x + w * 0.4, y, w * 0.2, h * 0.3);
+  g.fillStyle = 'rgba(255,255,255,0.35)';
+  g.fillRect(x + w * 0.3, y + h * 0.45, w * 0.12, h * 0.3);
+}
+
+const VectorSkin = {
+  name: 'vector',
+
+  // Same walk-cycle feel as the other themes (engine-level consistency)
+  animateMovement(o) {
+    const moving = !!o.moving;
+    const running = !!o.running;
+    const amp = moving ? (running ? 1.45 : 1.0) : 0;
+    return {
+      bob: moving
+        ? Math.abs(Math.sin(o.walkPhase)) * (running ? 3.2 : 2.1)
+        : Math.sin((o.time || 0) * 0.003) * 0.7,
+      swing: Math.sin(o.walkPhase) * 0.55 * amp,
+      lean: running ? 0.10 : 0,
+      amp: amp
+    };
+  },
+
+  animateDodge(o) {
+    return { ghostAlpha: 0.28, ghostX: -o.dx * 18, ghostY: -o.dy * 18, lean: o.dx * 0.3 };
+  },
+
+  animateDeath(o) {
+    if (o.kind === 'player') {
+      return { rotate: o.timer * 0.15, alpha: 0.5 + 0.5 * Math.sin(o.timer * 0.3), scale: 1 };
+    }
+    if (o.kind === 'boss') {
+      const dk = Math.min(1, o.timer / (o.maxTime || 600));
+      return { rotate: o.timer * 0.06, alpha: Math.max(0, 1 - dk * 1.1), scale: Math.max(0.4, 1 - dk * 0.5) };
+    }
+    const dk = Math.min(1, o.timer / (o.maxTime || 300));
+    return { rotate: o.timer * 0.12, alpha: Math.max(0, 1 - dk * 1.2), scale: Math.max(0.3, 1 - dk * 0.7) };
+  },
+
+  drawCharacter(g, o) {
+    const pose = this.animateMovement(o);
+    const pal = o.palette || {};
+    if (o.build === 'female') {
+      // Pub women etc.: dress colour doubles as bikini top/bottom colours
+      vsWoman(g, o.x, o.y, o.w, o.h, {
+        skin: pal.skin || VEC_SKIN,
+        hair: pal.hair || '#5b3a1e',
+        top: pal.shirt || pal.skin || '#e94560',
+        bottom: pal.pants || pal.shirt || '#e94560',
+        walkPhase: o.walkPhase || 0,
+        moving: !!o.moving
+      });
+    } else {
+      vsHumanoid(g, o.x, o.y, o.w, o.h, {
+        body: pal.shirt || pal.skin || '#3498db',
+        legs: pal.pants || '#2c3e50',
+        skin: pal.skin || '#f5cba7',
+        arms: pal.shirt || pal.skin || '#3498db',
+        hair: pal.hair || null,
+        hat: o.hat || null
+      }, { walkPhase: o.walkPhase || 0, moving: !!o.moving, running: !!o.running, facing: o.facing || 1 });
+    }
+  },
+
+  drawEnemy(g, o) {
+    const type = o.type;
+    const seed = o.seed || 0;
+    const w = o.w, h = o.h, sx = o.x, sy = o.y;
+
+    if (type === 'shopper') {
+      vsHumanoid(g, sx, sy, w, h, {
+        body: VEC_SHIRT_COLS[Math.floor(seed * 6) % VEC_SHIRT_COLS.length],
+        legs: '#2f3a52', skin: VEC_SKIN,
+        arms: VEC_SHIRT_COLS[Math.floor(seed * 6) % VEC_SHIRT_COLS.length],
+        hair: '#4a3524'
+      }, { walkPhase: o.walkPhase || 0, moving: true, facing: 1 });
+    } else if (type === 'ant') {
+      vsAnt(g, sx, sy, w, h, '#5b3a1e', o.facing || 1, o.walkPhase || 0);
+    } else if (type === 'bikini') {
+      // Seed-variable bikini colours and hair colours, fixed skin tone
+      vsWoman(g, sx, sy, w, h, {
+        skin: VEC_SKIN,
+        hair: VEC_HAIR_COLS[Math.floor(seed * 7 + 1) % VEC_HAIR_COLS.length],
+        top: VEC_BIK_COLS[Math.floor(seed * 6) % VEC_BIK_COLS.length],
+        bottom: VEC_BIK_COLS[Math.floor(seed * 6 + 3) % VEC_BIK_COLS.length],
+        isBoss: !!o.isBoss,
+        walkPhase: o.walkPhase || 0, moving: true
+      });
+    } else if (type === 'worker') {
+      vsHumanoid(g, sx, sy, w, h, {
+        body: VEC_SHIRT_COLS[Math.floor(seed * 6 + 2) % VEC_SHIRT_COLS.length],
+        legs: '#2f3a52', skin: VEC_SKIN,
+        arms: VEC_SHIRT_COLS[Math.floor(seed * 6 + 2) % VEC_SHIRT_COLS.length],
+        hat: '#f2c14e'
+      }, { walkPhase: o.walkPhase || 0, moving: true, facing: 1 });
+    } else if (type === 'flying') {
+      if (seed < 0.5) {
+        vsChocolateBar(g, sx, sy, w, h, 'TOBLERONE');
+      } else {
+        vsBottle(g, sx, sy, w, h, '#d4a017');
+      }
+    } else if (type === 'serverEnemy') {
+      if (seed < 0.5) {
+        vsRobot(g, sx, sy, w, h, o.walkPhase || 0);
+      } else {
+        // Colleague: light shirt, no hat, variable hair
+        vsHumanoid(g, sx, sy, w, h, {
+          body: '#dfe6e9',
+          legs: '#2d3436', skin: VEC_SKIN,
+          arms: '#dfe6e9',
+          hair: VEC_HAIR_COLS[Math.floor(seed * 7 + 5) % VEC_HAIR_COLS.length]
+        }, { walkPhase: o.walkPhase || 0, moving: true, facing: 1 });
+      }
+    }
+  },
+
+  // Weapon projectile visuals are shared across themes (they belong to the
+  // character's weapon, not to the body-art theme).
+  drawProjectile(g, o) {
+    return RectangleSkin.drawProjectile(g, o);
+  }
+};
+
+registerCharacterSkin('vector', VectorSkin);
+
+// --- Runtime theme switching (keys 1 = cartoon, 2 = rectangles, 3 = vector) ---
+let skinToast = null;
+
+function switchThemeSkin(name) {
+  if (!setCharacterSkin(name)) return;
+  const toastTexts = {
+    cartoon: 'Theme: cartoon characters',
+    rectangles: 'Theme: rectangle placeholders',
+    vector: 'Theme: vector characters'
+  };
+  skinToast = {
+    text: toastTexts[name] || ('Theme: ' + name),
+    until: globalClock + 2200
+  };
+}
+
+function drawSkinToast() {
+  if (!skinToast || globalClock >= skinToast.until) return;
+  const a = Math.min(1, (skinToast.until - globalClock) / 400);
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, a);
+  ctx.font = 'bold 16px Arial';
+  ctx.textAlign = 'center';
+  const tw = ctx.measureText(skinToast.text).width;
+  ctx.fillStyle = 'rgba(0,0,0,0.65)';
+  rr(W / 2 - tw / 2 - 12, 14, tw + 24, 30, 8);
   ctx.fill();
-  // Hair
-  ctx.fillStyle = c.hair || '#2b1d12';
-  ctx.beginPath();
-  ctx.arc(cx, headY - 1.5 * k, 9 * k, Math.PI * 0.95, Math.PI * 2.05);
-  ctx.fill();
-  // Eyes (offset toward facing direction)
-  ctx.fillStyle = '#222';
-  ctx.beginPath(); ctx.arc(cx - 3 * k + facing * 2.5 * k, headY + 1 * k, 1.6 * k, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.arc(cx + 3 * k + facing * 2.5 * k, headY + 1 * k, 1.6 * k, 0, Math.PI * 2); ctx.fill();
-  // Mouth
-  ctx.strokeStyle = 'rgba(0,0,0,0.5)';
-  ctx.lineWidth = 1.2 * k;
-  ctx.beginPath();
-  ctx.arc(cx + facing * 2 * k, headY + 4.5 * k, 2.5 * k, 0.15 * Math.PI, 0.85 * Math.PI);
-  ctx.stroke();
+  ctx.fillStyle = '#ffd700';
+  ctx.fillText(skinToast.text, W / 2, 35);
+  ctx.restore();
+}
 
-  if (running) ctx.restore();
+// --- Engine-side adapters: engine state -> skin options ----------------------
+// These thin wrappers keep existing call sites working; all rendering happens
+// inside the active skin.
+
+function drawCharBody(sx, sy, w, h, c, anim) {
+  anim = anim || {};
+  const pal_hat = c.hat || null;
+  getCharacterSkin().drawCharacter(ctx, {
+    x: sx, y: sy, w: w, h: h,
+    palette: { skin: c.skin, shirt: c.shirt, pants: c.pants, hair: c.hair },
+    facing: anim.facing || 1,
+    walkPhase: anim.walkPhase || 0,
+    moving: !!anim.moving,
+    running: !!anim.running,
+    time: anim.time || 0,
+    // optional look hints (ignored by skins that do not use them, e.g. rectangles)
+    build: anim.build || 'male',
+    hairLen: anim.hairLen || 0,
+    hat: pal_hat
+  });
 }
 
 function drawEnemy(charIdx, cam, enemy, time) {
@@ -1274,263 +2600,33 @@ function drawEnemy(charIdx, cam, enemy, time) {
   const sy = enemy.y - cam.y;
   if (sx + enemy.w < -50 || sx > W + 50) return;
 
+  const skin = getCharacterSkin();
   if (enemy.dying) {
     // Fast, obvious vanish over 300ms (fade + shrink + spin) so a dying enemy
     // never looks like a live target that simply cannot be shot
-    const dk = Math.min(1, enemy.dieTimer / 300);
+    const d = skin.animateDeath({ kind: 'enemy', timer: enemy.dieTimer, maxTime: 300 });
     ctx.save();
-    ctx.globalAlpha = Math.max(0, 1 - dk * 1.2);
-    ctx.translate(sx + enemy.w/2, sy + enemy.h/2);
-    ctx.rotate(enemy.dieTimer * 0.12);
-    const ds = Math.max(0.3, 1 - dk * 0.7);
-    ctx.scale(ds, ds);
-    ctx.translate(-(sx + enemy.w/2), -(sy + enemy.h/2));
+    ctx.globalAlpha = d.alpha;
+    ctx.translate(sx + enemy.w / 2, sy + enemy.h / 2);
+    ctx.rotate(d.rotate);
+    ctx.scale(d.scale, d.scale);
+    ctx.translate(-(sx + enemy.w / 2), -(sy + enemy.h / 2));
   }
 
-  drawEnemyBody(sx, sy, enemy.w, enemy.h, enemy, time);
+  skin.drawEnemy(ctx, {
+    x: sx, y: sy, w: enemy.w, h: enemy.h,
+    type: enemy.type, seed: enemy.seed || 0,
+    walkPhase: enemy.walkPhase || 0, facing: enemy.facing || 1, time: time
+  });
 
   if (enemy.dying) ctx.restore();
 }
 
-// Shared animated humanoid body for ground enemies
-function drawEnemyHumanoid(sx, sy, w, h, phase, opt) {
-  const cx = sx + w / 2;
-  const hipY = sy + h * 0.60;
-  const shoulderY = sy + h * 0.32;
-  const legLen = h * 0.34;
-  const armLen = h * 0.26;
-  const swing = 0.5;
-  const bob = Math.abs(Math.sin(phase)) * 1.6;
-  const skin = opt.skin || '#f5cba7';
-  const pants = opt.pants || '#2c3e50';
-  const shoe = opt.boots === false ? skin : '#1a1a1a';
-  const k = h / 36; // scale fixed details with body size
-
-  // Shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.2)';
-  ctx.beginPath(); ctx.ellipse(cx, sy + h + 2, w * 0.5, 3.5 * k, 0, 0, Math.PI * 2); ctx.fill();
-
-  const legA = Math.sin(phase) * swing;
-  const legB = Math.sin(phase + Math.PI) * swing;
-  const armBack = Math.sin(phase) * swing * 0.8;
-  const armFront = Math.sin(phase + Math.PI) * swing * 0.8;
-
-  // Back limbs
-  drawLimb(cx - 3 * k, hipY + bob, legLen, 5 * k, shade(pants), legB, shoe);
-  drawLimb(cx - w * 0.32, shoulderY + bob + 2 * k, armLen, 4.5 * k, shade(skin), armBack, null);
-
-  // Torso
-  ctx.fillStyle = opt.shirt;
-  rr(cx - w * 0.33, shoulderY + bob, w * 0.66, hipY - shoulderY + 3, 4);
-
-  // Front limbs
-  drawLimb(cx + 3 * k, hipY + bob, legLen, 5 * k, pants, legA, shoe);
-  const handX = cx + w * 0.32 + Math.sin(armFront) * armLen;
-  const handY = shoulderY + bob + 2 * k + Math.cos(armFront) * armLen;
-  drawLimb(cx + w * 0.32, shoulderY + bob + 2 * k, armLen, 4.5 * k, skin, armFront, null);
-
-  // Head
-  const headY = shoulderY - 7 * k + bob;
-  ctx.fillStyle = skin;
-  ctx.beginPath(); ctx.arc(cx, headY, 8 * k, 0, Math.PI * 2); ctx.fill();
-  if (opt.hair) {
-    ctx.fillStyle = opt.hair;
-    ctx.beginPath(); ctx.arc(cx, headY - 1.5 * k, 8 * k, Math.PI * 0.95, Math.PI * 2.05); ctx.fill();
-  }
-  ctx.fillStyle = '#222';
-  ctx.beginPath(); ctx.arc(cx - 3 * k, headY + 0.5 * k, 1.4 * k, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.arc(cx + 3 * k, headY + 0.5 * k, 1.4 * k, 0, Math.PI * 2); ctx.fill();
-
-  if (opt.extra) opt.extra(cx, headY, bob, handX, handY, k);
-}
-
-function drawEnemyBody(sx, sy, w, h, enemy, time) {
-  const type = enemy.type;
-  const phase = enemy.walkPhase || 0;
-  const seed = enemy.seed || 0;
-
-  if (type === 'shopper') {
-    const shirt = ['#e74c3c','#3498db','#9b59b6','#e67e22'][Math.floor(seed * 4) % 4];
-    drawEnemyHumanoid(sx, sy, w, h, phase, {
-      skin: '#f5cba7', shirt: shirt, pants: '#2c3e50',
-      hair: ['#2b1d12','#3d2b1f','#5d4037'][Math.floor(seed * 7) % 3],
-      extra: function(cx, headY, bob, handX, handY, k) {
-        // Shopping bag carried in the swinging front hand
-        ctx.fillStyle = '#8B4513';
-        rr(handX - 5 * k, handY - 1 * k, 10 * k, 12 * k, 2 * k);
-        ctx.strokeStyle = '#5c2d0e'; ctx.lineWidth = 1.5 * k;
-        ctx.beginPath(); ctx.arc(handX, handY - 1 * k, 4 * k, Math.PI, 0); ctx.stroke();
-      }
-    });
-  } else if (type === 'ant') {
-    // Ant with animated legs and twitching antennae
-    const k = h / 36;
-    const bob = Math.abs(Math.sin(phase)) * 1.5 * k;
-    ctx.strokeStyle = '#1a1a1a'; ctx.lineWidth = 1.5 * k;
-    for (let i = 0; i < 3; i++) {
-      const lift = Math.sin(phase * 2 + i * 2.1) * 3 * k;
-      ctx.beginPath(); ctx.moveTo(sx + 4 * k, sy + 12 * k + i * 6 * k + bob);
-      ctx.lineTo(sx - 5 * k, sy + 8 * k + i * 8 * k + lift); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(sx + w - 4 * k, sy + 12 * k + i * 6 * k + bob);
-      ctx.lineTo(sx + w + 5 * k, sy + 8 * k + i * 8 * k - lift); ctx.stroke();
-    }
-    ctx.fillStyle = '#1a1a1a';
-    ctx.beginPath(); ctx.ellipse(sx + w/2, sy + h/2 + bob, w/2, h/3, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(sx + w/2, sy + 5 * k + bob, 6 * k, 0, Math.PI * 2); ctx.fill();
-    const ant = Math.sin(time * 0.006 + seed * 10) * 4 * k;
-    ctx.beginPath(); ctx.moveTo(sx + w/2 - 3 * k, sy + 2 * k + bob);
-    ctx.quadraticCurveTo(sx + w/2 - 9 * k, sy - 6 * k + bob, sx + w/2 - 8 * k + ant, sy - 5 * k + bob); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(sx + w/2 + 3 * k, sy + 2 * k + bob);
-    ctx.quadraticCurveTo(sx + w/2 + 9 * k, sy - 6 * k + bob, sx + w/2 + 8 * k - ant, sy - 5 * k + bob); ctx.stroke();
-  } else if (type === 'bikini') {
-    const hairCol = ['#f1c40f','#e67e22','#c0392b','#8d5524'][Math.floor(seed * 4) % 4];
-    drawEnemyHumanoid(sx, sy, w, h, phase, {
-      skin: '#f5cba7', shirt: '#f5cba7', pants: '#f5cba7', boots: false,
-      hair: hairCol,
-      extra: function(cx, headY, bob, handX, handY, k) {
-        // Bikini
-        ctx.fillStyle = '#e94560';
-        rr(cx - w * 0.3, sy + h * 0.36 + bob, w * 0.6, 8 * k, 3);
-        rr(cx - w * 0.3, sy + h * 0.60 + bob, w * 0.6, 6 * k, 3);
-      }
-    });
-  } else if (type === 'worker') {
-    drawEnemyHumanoid(sx, sy, w, h, phase, {
-      skin: '#f5cba7', shirt: '#0984e3', pants: '#2d3436',
-      extra: function(cx, headY, bob, handX, handY, k) {
-        // Hard hat
-        ctx.fillStyle = '#f1c40f';
-        ctx.beginPath(); ctx.arc(cx, headY - 2 * k, 9 * k, Math.PI, 0); ctx.fill();
-        rr(cx - 11 * k, headY - 3 * k, 22 * k, 4 * k, 2 * k);
-      }
-    });
-  } else if (type === 'flying') {
-    // Flying Toblerone or whiskey bottle with bob + fast wing flap
-    const bob = Math.sin(time * 0.004 + seed * 10) * 3;
-    const sy2 = sy + bob;
-    const isToblerone = seed < 0.5;
-    if (isToblerone) {
-      ctx.fillStyle = '#8B4513';
-      ctx.beginPath();
-      ctx.moveTo(sx + w/2, sy2);
-      ctx.lineTo(sx + w, sy2 + h);
-      ctx.lineTo(sx, sy2 + h);
-      ctx.fill();
-      ctx.fillStyle = '#ffd700';
-      ctx.font = '8px Arial';
-      ctx.textAlign = 'center';
-      ctx.fillText('T', sx + w/2, sy2 + h - 5);
-    } else {
-      ctx.fillStyle = '#d4a017';
-      rr(sx + w/2 - 6, sy2 + 8, 12, h - 8, 3);
-      ctx.fillStyle = '#8B4513';
-      rr(sx + w/2 - 4, sy2, 8, 10, 2);
-      ctx.fillStyle = '#fff';
-      ctx.fillRect(sx + w/2 - 5, sy2 + 15, 10, 8);
-    }
-    const wingFlap = Math.sin(time * 0.02 + seed * 10) * 6;
-    ctx.fillStyle = 'rgba(255,255,255,0.55)';
-    ctx.beginPath(); ctx.ellipse(sx - 5, sy2 + h/2 + wingFlap, 11, 5, -0.3, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.ellipse(sx + w + 5, sy2 + h/2 - wingFlap, 11, 5, 0.3, 0, Math.PI * 2); ctx.fill();
-  } else if (type === 'serverEnemy') {
-    const isRobot = seed < 0.5;
-    if (isRobot) {
-      // Robot with animated legs, blinking antenna and chest light
-      const bob = Math.abs(Math.sin(phase)) * 1.2;
-      const cx = sx + w / 2;
-      drawLimb(cx - 6, sy + h - 10 + bob, 9, 5, '#4a5568', Math.sin(phase + Math.PI) * 0.4, '#2d3436');
-      drawLimb(cx + 6, sy + h - 10 + bob, 9, 5, '#4a5568', Math.sin(phase) * 0.4, '#2d3436');
-      ctx.fillStyle = '#636e72';
-      rr(sx + 4, sy + 12 + bob, w - 8, h - 22, 4);
-      ctx.fillStyle = Math.sin(time * 0.005 + seed * 10) > 0 ? '#00b894' : '#0984e3';
-      ctx.fillRect(sx + 8, sy + 18 + bob, w - 16, 3);
-      ctx.fillStyle = '#b2bec3';
-      rr(sx + 6, sy + bob, w - 12, 14, 3);
-      ctx.fillStyle = '#e94560';
-      ctx.fillRect(sx + 9, sy + 4 + bob, 4, 4);
-      ctx.fillRect(sx + w - 13, sy + 4 + bob, 4, 4);
-      ctx.strokeStyle = '#636e72'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(cx, sy + bob); ctx.lineTo(cx, sy - 8 + bob); ctx.stroke();
-      ctx.fillStyle = Math.sin(time * 0.008) > 0 ? '#e94560' : '#ffd700';
-      ctx.beginPath(); ctx.arc(cx, sy - 8 + bob, 3, 0, Math.PI * 2); ctx.fill();
-    } else {
-      // Colleague with glasses
-      drawEnemyHumanoid(sx, sy, w, h, phase, {
-        skin: '#f5cba7', shirt: '#dfe6e9', pants: '#2d3436',
-        hair: ['#2b1d12','#7f8c8d','#3d2b1f'][Math.floor(seed * 7) % 3],
-        extra: function(cx, headY, bob, handX, handY, k) {
-          ctx.strokeStyle = '#222'; ctx.lineWidth = 1 * k;
-          ctx.beginPath(); ctx.arc(cx - 4 * k, headY + 0.5 * k, 3.5 * k, 0, Math.PI * 2); ctx.stroke();
-          ctx.beginPath(); ctx.arc(cx + 4 * k, headY + 0.5 * k, 3.5 * k, 0, Math.PI * 2); ctx.stroke();
-          ctx.beginPath(); ctx.moveTo(cx - 0.5 * k, headY + 0.5 * k); ctx.lineTo(cx + 0.5 * k, headY + 0.5 * k); ctx.stroke();
-        }
-      });
-    }
-  }
-}
-
 function drawProjectile(proj, cam) {
-  const sx = proj.x - cam.x;
-  const sy = proj.y - cam.y;
-  const c = CHARACTERS[currentChar];
-
-  ctx.save();
-  // Motion trail
-  const tmag = Math.sqrt(proj.vx * proj.vx + proj.vy * proj.vy) || 1;
-  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-  ctx.lineWidth = 3;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(sx - (proj.vx / tmag) * 16, sy - (proj.vy / tmag) * 16);
-  ctx.lineTo(sx, sy);
-  ctx.stroke();
-
-  if (proj.type === 'snails') {
-    // Snail projectile
-    ctx.fillStyle = '#8B4513';
-    ctx.beginPath(); ctx.arc(sx, sy, 6, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#228B22';
-    ctx.beginPath(); ctx.arc(sx + 4, sy - 2, 3, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#8B4513'; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(sx - 4, sy + 3); ctx.lineTo(sx - 8, sy + 5); ctx.stroke();
-  } else if (proj.type === 'pesticide') {
-    // Spray cloud
-    ctx.fillStyle = 'rgba(0,150,255,0.6)';
-    ctx.beginPath(); ctx.arc(sx, sy, 8, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = 'rgba(0,150,255,0.3)';
-    ctx.beginPath(); ctx.arc(sx + 3, sy - 3, 5, 0, Math.PI * 2); ctx.fill();
-  } else if (proj.type === 'clothing') {
-    // T-shirt
-    ctx.fillStyle = '#e94560';
-    ctx.fillRect(sx - 6, sy - 4, 12, 10);
-    ctx.fillRect(sx - 9, sy - 4, 4, 6);
-    ctx.fillRect(sx + 5, sy - 4, 4, 6);
-  } else if (proj.type === 'wrenches') {
-    // Spinning wrench
-    ctx.translate(sx, sy);
-    ctx.rotate((proj.x + proj.y) * 0.02);
-    ctx.strokeStyle = '#b2bec3'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.moveTo(-6, -6); ctx.lineTo(6, 6); ctx.stroke();
-    ctx.fillStyle = '#636e72';
-    ctx.beginPath(); ctx.arc(-6, -6, 4, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(6, 6, 4, 0, Math.PI * 2); ctx.fill();
-    ctx.translate(-sx, -sy);
-  } else if (proj.type === 'banknotes') {
-    // Banknote
-    ctx.fillStyle = '#27ae60';
-    ctx.fillRect(sx - 8, sy - 4, 16, 8);
-    ctx.fillStyle = '#fff';
-    ctx.font = '6px Arial';
-    ctx.textAlign = 'center';
-    ctx.fillText('$', sx, sy + 2);
-  } else if (proj.type === 'binary') {
-    // Binary code
-    ctx.fillStyle = '#00b894';
-    ctx.font = '10px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText(proj.bits || '01', sx, sy + 3);
-  }
-  ctx.restore();
+  getCharacterSkin().drawProjectile(ctx, {
+    x: proj.x - cam.x, y: proj.y - cam.y,
+    type: proj.type, vx: proj.vx, vy: proj.vy, bits: proj.bits
+  });
 }
 
 function drawEnemyProjectile(proj, cam) {
@@ -1567,6 +2663,15 @@ const BOSS_TRIGGER_OFFSET = 550; // px before the goal's left edge that starts t
 const BOSS_DEATH_MS = 600;       // boss death animation length
 const BOSS_SPEED = 2.3;          // px/frame march speed
 const BOSS_CORNER_PAUSE = 550;   // ms the boss waits at each corner
+const BOSS_SPEECH_MS = 2000;     // boss speech bubble length after marching in
+const BOSS_SPEECH = [
+  'The csiga is mine!',                                  // Adriano
+  'This house is ours!',                                 // Pali
+  "You are mine! Gy\u00f6rgyi can't protect you!",      // Attis
+  'Stop! We all need your advice!',                      // Gyurka
+  'This Toblerone factory is MINE!',                     // Miki
+  "We own your LLM! You'll never be able to access it!" // Sanyi
+];
 
 // Camera x during the fight: pinned so the goal (plus a small margin) stays on
 // screen at any window width -- never past the level's right edge.
@@ -1600,6 +2705,8 @@ function startBossFight(state, charIdx) {
   boss.wpIndex = 0;
   boss.pauseUntil = 0;
   boss.shootTimer = 1400; // short breather before the first volley
+  boss.speechText = '';
+  boss.speechUntil = 0;
   boss.walkPhase = 0;
   // March in from beyond the right edge of the locked arena view
   boss.x = state.camera.x + W + 160;
@@ -1658,6 +2765,10 @@ function updateBoss(state, charIdx, dt, time) {
       boss.entering = false;
       boss.wpIndex = 0;
       boss.pauseUntil = state.clock + BOSS_CORNER_PAUSE;
+      // Speech bubble right after the march-in; no volleys until it fades
+      boss.speechText = BOSS_SPEECH[charIdx] || '';
+      boss.speechUntil = state.clock + BOSS_SPEECH_MS;
+      boss.shootTimer = Math.max(boss.shootTimer, BOSS_SPEECH_MS);
     }
   } else {
     const corners = [
@@ -1764,6 +2875,7 @@ function triggerDodge(state, dx, dy) {
   state.dodgeInv = DODGE_IFRAMES;
   state.dodgeDx = dx / len;
   state.dodgeDy = dy / len;
+  state.dodgeMsgShown = false;
   const p = state.player;
   spawnDust(p.x + p.w / 2, p.y + p.h);
   spawnDust(p.x + p.w / 2 - state.dodgeDx * 16, p.y + p.h - 8);
@@ -2088,6 +3200,11 @@ function updateEnemies(state, charIdx, dt, time) {
       if (e.y < eBandTop || e.y > eBandBottom) e.vy *= -1;
     }
 
+    // Face the direction of horizontal travel (ground enemies orient their
+    // head/face this way — e.g. the sideways ant)
+    const edx = e.x - eox;
+    if (Math.abs(edx) > 0.01) e.facing = edx > 0 ? 1 : -1;
+
     // Keep in bounds
     const lvl = LEVELS[charIdx];
     e.x = Math.max(0, Math.min(e.x, lvl.width - e.w));
@@ -2310,6 +3427,24 @@ function updateProjectiles(state, dt) {
       continue;
     }
 
+    // Dodge celebration: a shot that whizzed past while dodge i-frames were active.
+    // The panic dash carries the player ~132px sideways (DODGE_SPEED * DODGE_DURATION),
+    // so the old tight 46px radius could never be reached -- shots always whiff wider.
+    // New rule: the shot must still be aimed at the player and pass through the dodge
+    // corridor (a little wider than the dash distance).
+    if (!p.dying && !p.invincible && state.dodgeInv > 0 && !state.dodgeMsgShown) {
+      const pcx = p.x + p.w / 2, pcy = p.y + p.h / 2;
+      const ddx = pcx - (proj.x + proj.w / 2), ddy = pcy - (proj.y + proj.h / 2);
+      const dist = Math.sqrt(ddx * ddx + ddy * ddy);
+      const psp = Math.sqrt(proj.vx * proj.vx + proj.vy * proj.vy);
+      const aimed = psp > 0.01 && dist > 0.01 &&
+                    (proj.vx * ddx + proj.vy * ddy) / (psp * dist) > 0.5;
+      if (aimed && dist < 160) {
+        state.dodgeMsgShown = true;
+        spawnFloatText(proj.x + proj.w / 2, proj.y - 16, 'DODGED!', 1500, '#ffd700');
+      }
+    }
+
     // Remove if off viewport
     if (proj.x < state.camera.x - 100 || proj.x > state.camera.x + W + 100 || proj.y < -100 || proj.y > H + 100) {
       state.enemyProjectiles.splice(i, 1);
@@ -2411,6 +3546,7 @@ function resetCharacterControl(st) {
   st.dodgeInv = 0;
   st.dodgeDx = 0;
   st.dodgeDy = 0;
+  st.dodgeMsgShown = false;
   st.dirWatchX = 0;
   st.dirWatchY = 0;
   st.dirWatchT = 0;
@@ -2553,6 +3689,10 @@ function setupInput() {
         mouse.lastMoveClock = -1e9;
       }
     }
+    // Runtime theme switch: 1 = cartoon, 2 = rectangles, 3 = vector
+    if (e.key === '1') switchThemeSkin('cartoon');
+    else if (e.key === '2') switchThemeSkin('rectangles');
+    else if (e.key === '3') switchThemeSkin('vector');
     // Secret cheat: typing "end" on the intro screen jumps to the end sequence
     if (gameState === 'intro' && e.key && e.key.length === 1) {
       cheatBuffer = (cheatBuffer + e.key.toLowerCase()).slice(-3);
@@ -2601,10 +3741,13 @@ function gameLoop(time) {
     spawnAmbient(state);
     updateParticles(dt);
     render(time);
+    drawSkinToast();
   } else if (gameState === 'endgame') {
     renderEndgame(time);
+    drawSkinToast();
   } else if (difficultyPreviewOn) {
     drawDifficultyPreviews(time);
+    drawSkinToast();
   }
 
   animFrame = requestAnimationFrame(gameLoop);
@@ -2629,157 +3772,246 @@ function pointerShouldShow() {
   return globalClock - mouse.lastMoveClock < POINTER_IDLE_MS;
 }
 
+// --- Boss body and overlay (split out of render for depth sorting) ---
+// The boss body is depth-sorted with the rest of the scene; its energy bar,
+// speech bubble and label are drawn separately on top so they stay readable.
+function drawBossBody(cam, time) {
+  const state = charGameStates[currentChar];
+  const boss = state.boss;
+  if (!boss || !boss.spawned || boss.defeated) return;
+  if (!(boss.active || boss.dying)) return;
+  const bsx = boss.x - cam.x;
+  const bsy = boss.y - cam.y;
+  if (bsx + boss.w > -60 && bsx < W + 60) {
+    const skin = getCharacterSkin();
+    ctx.save();
+    if (boss.dying) {
+      const d = skin.animateDeath({ kind: 'boss', timer: boss.dieTimer, maxTime: BOSS_DEATH_MS });
+      ctx.globalAlpha = d.alpha;
+      ctx.translate(bsx + boss.w / 2, bsy + boss.h / 2);
+      ctx.rotate(d.rotate);
+      ctx.scale(d.scale, d.scale);
+      ctx.translate(-(bsx + boss.w / 2), -(bsy + boss.h / 2));
+    }
+    // While marching in, the boss is translucent: a visual cue that it cannot be hurt yet
+    if (boss.entering && !boss.dying) ctx.globalAlpha = 0.55;
+    // Menacing glow so the boss reads as special
+    ctx.shadowColor = '#e94560';
+    ctx.shadowBlur = boss.dying ? 0 : 18;
+    skin.drawEnemy(ctx, {
+      x: bsx, y: bsy, w: boss.w, h: boss.h,
+      type: boss.type, seed: boss.seed || 0, isBoss: true,
+      walkPhase: boss.walkPhase || 0, time: time
+    });
+    ctx.shadowBlur = 0;
+    ctx.restore();
+  }
+}
+
+function drawBossUI(cam, time) {
+  const state = charGameStates[currentChar];
+  const boss = state.boss;
+  if (!boss || !boss.spawned || boss.defeated) return;
+  if (!(boss.active || boss.dying) || boss.dying) return;
+  const bsx = boss.x - cam.x;
+  const bsy = boss.y - cam.y;
+  // Cull only when the boss is fully off-screen: left of the view or right of it.
+  if (bsx + boss.w < -60 || bsx >= W + 60) return;
+  // Energy bar above the boss
+  const bw = boss.w + 20;
+  const bx = bsx + boss.w / 2 - bw / 2;
+  const by = bsy - 16;
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  rr(bx - 2, by - 2, bw + 4, 12, 5);
+  ctx.fill();
+  const frac = Math.max(0, boss.hp / boss.maxHp);
+  ctx.fillStyle = frac > 0.5 ? '#2ecc71' : (frac > 0.25 ? '#f1c40f' : '#e94560');
+  if (frac > 0) {
+    rr(bx, by, bw * frac, 8, 3);
+    ctx.fill();
+  }
+  // Speech bubble shown briefly after the boss walks in
+  if (boss.speechText && boss.speechUntil > state.clock) {
+    ctx.globalAlpha = 1;
+    ctx.font = 'bold 13px Arial';
+    const tw = ctx.measureText(boss.speechText).width;
+    const pw = tw + 24, ph = 26;
+    const bcx = bsx + boss.w / 2;
+    let pbx = bcx - pw / 2;
+    pbx = Math.max(6, Math.min(W - pw - 6, pbx));
+    const pby = bsy - 70;
+    ctx.fillStyle = '#ffffff';
+    rr(pbx, pby, pw, ph, 9);
+    ctx.beginPath();
+    ctx.moveTo(bcx - 7, pby + ph - 1);
+    ctx.lineTo(bcx + 7, pby + ph - 1);
+    ctx.lineTo(bcx, pby + ph + 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#1d1d24';
+    ctx.textAlign = 'center';
+    ctx.fillText(boss.speechText, pbx + pw / 2, pby + ph - 8);
+  }
+  ctx.restore();
+  // "Defeat the boss!" label while the goal is locked (hidden during the speech)
+  if (!(boss.speechText && boss.speechUntil > state.clock)) {
+    const la = 0.6 + 0.4 * Math.sin(time * 0.006);
+    ctx.globalAlpha = Math.max(0.35, la);
+    ctx.fillStyle = boss.entering ? '#9aa3b2' : '#ffd700';
+    ctx.font = 'bold 15px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText(boss.entering ? 'BOSS APPROACHING — INVULNERABLE!' : 'DEFEAT THE BOSS!',
+                 bsx + boss.w / 2, bsy - 24);
+    ctx.globalAlpha = 1;
+  }
+}
+
+// Gyorgyi's rescue car (Attis stage) - animated, drives along the ground line.
+function drawGyorgyiCar(cam) {
+  const state = charGameStates[currentChar];
+  const g = state.gyorgyi;
+  if (!g || !g.active) return;
+  const gx = g.x - cam.x;
+  const gy = groundY() - cam.y;
+  const bounce = Math.sin(Date.now() * 0.02) * 1.5;
+  const bodyY = gy - 34 + bounce;
+
+  ctx.save();
+  // 1.5x scale anchored at the wheel line so the car stays grounded
+  ctx.translate(gx + 48, gy - 8);
+  ctx.scale(1.5, 1.5);
+  ctx.translate(-(gx + 48), -(gy - 8));
+  // Headlight beam
+  ctx.fillStyle = 'rgba(255, 235, 130, 0.25)';
+  ctx.beginPath();
+  ctx.moveTo(gx + 96, bodyY + 12);
+  ctx.lineTo(gx + 220, bodyY - 6);
+  ctx.lineTo(gx + 220, bodyY + 30);
+  ctx.closePath();
+  ctx.fill();
+
+  // Car body
+  ctx.fillStyle = '#e94560';
+  rr(gx, bodyY + 8, 96, 22, 8);
+  ctx.fill();
+  // Roof / cabin
+  ctx.fillStyle = '#c0392b';
+  rr(gx + 22, bodyY - 8, 52, 20, 7);
+  ctx.fill();
+  // Window
+  ctx.fillStyle = '#aee9ff';
+  rr(gx + 28, bodyY - 4, 40, 12, 4);
+  ctx.fill();
+
+  // Gyorgyi's head inside the cabin
+  ctx.fillStyle = '#f5cba7';
+  ctx.beginPath(); ctx.arc(gx + 48, bodyY - 2, 7, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#2d3436';
+  ctx.beginPath(); ctx.arc(gx + 48, bodyY - 5, 7, Math.PI, 0); ctx.fill();
+
+  // Wheels with rotating spokes
+  for (const wx of [gx + 20, gx + 76]) {
+    ctx.fillStyle = '#2d3436';
+    ctx.beginPath(); ctx.arc(wx, gy - 8 + bounce * 0.3, 9, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#b2bec3';
+    ctx.lineWidth = 1.5;
+    for (let s = 0; s < 3; s++) {
+      const a = g.wheel + s * Math.PI / 3;
+      ctx.beginPath();
+      ctx.moveTo(wx, gy - 8 + bounce * 0.3);
+      ctx.lineTo(wx + Math.cos(a) * 7, gy - 8 + bounce * 0.3 + Math.sin(a) * 7);
+      ctx.stroke();
+    }
+  }
+
+  // Pulsing label
+  const la = 0.6 + 0.4 * Math.sin(Date.now() * 0.006);
+  ctx.globalAlpha = Math.max(0.4, la);
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 12px Arial';
+  ctx.textAlign = 'center';
+  ctx.fillText('GYORGYI!', gx + 48, bodyY - 22);
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
 function render(time) {
   const state = charGameStates[currentChar];
   const cam = state.camera;
 
   ctx.clearRect(0, 0, W, H);
-  drawBackground(currentChar, cam);
-  drawDecorations(currentChar, cam);
-  drawTarget(currentChar, cam, time);
-  drawParticles(cam);
 
-  // Draw enemies
-  for (const e of state.enemies) {
-    drawEnemy(currentChar, cam, e, time);
-    if (e.alive && !e.dying && e.scared > 0) {
-      ctx.fillStyle = '#fff';
-      ctx.font = 'bold 14px Arial';
-      ctx.textAlign = 'center';
-      ctx.fillText('!', e.x + e.w / 2 - cam.x, e.y - cam.y - 6);
-    }
-  }
-
-  // Draw the boss (on top of regular enemies) with its energy bar
+  // Mini-earthquake tremor while the boss marches in (stomping feet): sharp
+  // pulses synced to its walk cycle. Purely cosmetic — applied only to the
+  // scene translate below, never to the camera, collisions or HUD/UI, and
+  // derived from boss state so it stops automatically when the march ends.
+  let shakeX = 0, shakeY = 0;
   const boss = state.boss;
-  if (boss && boss.spawned && (boss.active || boss.dying) && !boss.defeated) {
-    const bsx = boss.x - cam.x;
-    const bsy = boss.y - cam.y;
-    if (bsx + boss.w > -60 && bsx < W + 60) {
-      ctx.save();
-      if (boss.dying) {
-        const dk = Math.min(1, boss.dieTimer / BOSS_DEATH_MS);
-        ctx.globalAlpha = Math.max(0, 1 - dk * 1.1);
-        ctx.translate(bsx + boss.w / 2, bsy + boss.h / 2);
-        ctx.rotate(boss.dieTimer * 0.06);
-        const ds = Math.max(0.4, 1 - dk * 0.5);
-        ctx.scale(ds, ds);
-        ctx.translate(-(bsx + boss.w / 2), -(bsy + boss.h / 2));
-      }
-      // While marching in, the boss is translucent: a visual cue that it cannot be hurt yet
-      if (boss.entering && !boss.dying) ctx.globalAlpha = 0.55;
-      // Menacing glow so the boss reads as special
-      ctx.shadowColor = '#e94560';
-      ctx.shadowBlur = boss.dying ? 0 : 18;
-      drawEnemyBody(bsx, bsy, boss.w, boss.h, boss, time);
-      ctx.shadowBlur = 0;
-      // Energy bar above the boss
-      if (!boss.dying) {
-        const bw = boss.w + 20;
-        const bx = bsx + boss.w / 2 - bw / 2;
-        const by = bsy - 16;
-        ctx.fillStyle = 'rgba(0,0,0,0.55)';
-        rr(bx - 2, by - 2, bw + 4, 12, 5);
-        ctx.fill();
-        const frac = Math.max(0, boss.hp / boss.maxHp);
-        ctx.fillStyle = frac > 0.5 ? '#2ecc71' : (frac > 0.25 ? '#f1c40f' : '#e94560');
-        if (frac > 0) {
-          rr(bx, by, bw * frac, 8, 3);
-          ctx.fill();
-        }
-      }
-      ctx.restore();
-      // "Defeat the boss!" label while the goal is locked
-      if (!boss.dying) {
-        const la = 0.6 + 0.4 * Math.sin(time * 0.006);
-        ctx.globalAlpha = Math.max(0.35, la);
-        ctx.fillStyle = boss.entering ? '#9aa3b2' : '#ffd700';
-        ctx.font = 'bold 15px Arial';
+  if (boss && boss.spawned && boss.active && boss.entering && !boss.dying) {
+    const step = Math.abs(Math.sin(boss.walkPhase));
+    const amp = 1.5 + 4 * Math.pow(step, 8);
+    shakeX = (Math.random() - 0.5) * 2 * amp;
+    shakeY = (Math.random() - 0.5) * 1.3 * amp;
+  }
+
+  ctx.save();
+  if (shakeX || shakeY) ctx.translate(shakeX, shakeY);
+  drawBackground(currentChar, cam);
+  // Depth-sorted pass: scenery, target, enemies, boss, Gyorgyi and the player
+  // are painted back-to-front by the Y of their ground contact, so whatever
+  // stands lower in the ground band (closer to the viewer) is drawn last and
+  // covers whoever is behind it. Canvas Y grows downward, so "in front" means
+  // a LARGER baseline Y.
+  const drawItems = [];
+  let maxDecoBase = -Infinity;
+  for (const d of state.decorations) {
+    const dsx = d.x - cam.x;
+    if (dsx + d.w < -50 || dsx > W + 50) continue;
+    const dbase = decoBaseY(d);
+    if (dbase > maxDecoBase) maxDecoBase = dbase;
+    drawItems.push({ base: dbase, draw: () => drawDecoration(d, cam) });
+  }
+  const tgt = state.target;
+  // The goal must never be covered by scenery: sort it in front of every
+  // decoration. Characters still sort naturally against it, so anyone walking
+  // in the front of the ground band can pass in front of the glowing target.
+  const tgtBase = Math.max(tgt.y + tgt.h, maxDecoBase + 1);
+  drawItems.push({ base: tgtBase, draw: () => drawTarget(currentChar, cam, time) });
+  for (const e of state.enemies) {
+    drawItems.push({ base: e.y + e.h, draw: () => {
+      drawEnemy(currentChar, cam, e, time);
+      if (e.alive && !e.dying && e.scared > 0) {
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 14px Arial';
         ctx.textAlign = 'center';
-        ctx.fillText(boss.entering ? 'BOSS APPROACHING — INVULNERABLE!' : 'DEFEAT THE BOSS!',
-                     bsx + boss.w / 2, bsy - 24);
-        ctx.globalAlpha = 1;
+        ctx.fillText('!', e.x + e.w / 2 - cam.x, e.y - cam.y - 6);
       }
-    }
+    } });
   }
-
-  // Draw Györgyi (Attis rescue) — animated car
+  if (boss && boss.spawned && (boss.active || boss.dying) && !boss.defeated) {
+    drawItems.push({ base: boss.y + boss.h, draw: () => drawBossBody(cam, time) });
+  }
   if (currentChar === 2 && state.gyorgyi.active) {
-    const g = state.gyorgyi;
-    const gx = g.x - cam.x;
-    const gy = groundY() - cam.y;
-    const bounce = Math.sin(Date.now() * 0.02) * 1.5;
-    const bodyY = gy - 34 + bounce;
-
-    ctx.save();
-    // 1.5x scale anchored at the wheel line so the car stays grounded
-    ctx.translate(gx + 48, gy - 8);
-    ctx.scale(1.5, 1.5);
-    ctx.translate(-(gx + 48), -(gy - 8));
-    // Headlight beam
-    ctx.fillStyle = 'rgba(255, 235, 130, 0.25)';
-    ctx.beginPath();
-    ctx.moveTo(gx + 96, bodyY + 12);
-    ctx.lineTo(gx + 220, bodyY - 6);
-    ctx.lineTo(gx + 220, bodyY + 30);
-    ctx.closePath();
-    ctx.fill();
-
-    // Car body
-    ctx.fillStyle = '#e94560';
-    rr(gx, bodyY + 8, 96, 22, 8);
-    ctx.fill();
-    // Roof / cabin
-    ctx.fillStyle = '#c0392b';
-    rr(gx + 22, bodyY - 8, 52, 20, 7);
-    ctx.fill();
-    // Window
-    ctx.fillStyle = '#aee9ff';
-    rr(gx + 28, bodyY - 4, 40, 12, 4);
-    ctx.fill();
-
-    // Györgyi's head inside the cabin
-    ctx.fillStyle = '#f5cba7';
-    ctx.beginPath(); ctx.arc(gx + 48, bodyY - 2, 7, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#2d3436';
-    ctx.beginPath(); ctx.arc(gx + 48, bodyY - 5, 7, Math.PI, 0); ctx.fill();
-
-    // Wheels with rotating spokes
-    for (const wx of [gx + 20, gx + 76]) {
-      ctx.fillStyle = '#2d3436';
-      ctx.beginPath(); ctx.arc(wx, gy - 8 + bounce * 0.3, 9, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = '#b2bec3';
-      ctx.lineWidth = 1.5;
-      for (let s = 0; s < 3; s++) {
-        const a = g.wheel + s * Math.PI / 3;
-        ctx.beginPath();
-        ctx.moveTo(wx, gy - 8 + bounce * 0.3);
-        ctx.lineTo(wx + Math.cos(a) * 7, gy - 8 + bounce * 0.3 + Math.sin(a) * 7);
-        ctx.stroke();
-      }
-    }
-
-    // Pulsing label
-    const la = 0.6 + 0.4 * Math.sin(Date.now() * 0.006);
-    ctx.globalAlpha = Math.max(0.4, la);
-    ctx.fillStyle = '#fff';
-    ctx.font = 'bold 12px Arial';
-    ctx.textAlign = 'center';
-    ctx.fillText('GYÖRGYI!', gx + 48, bodyY - 22);
-    ctx.globalAlpha = 1;
-    ctx.restore();
+    drawItems.push({ base: groundY(), draw: () => drawGyorgyiCar(cam) });
   }
-
-  // Draw player
-  drawPlayer(currentChar, cam, time);
-
-  // Draw projectiles
+  drawItems.push({ base: state.player.y + state.player.h, draw: () => drawPlayer(currentChar, cam, time) });
+  // Projectiles join the same depth-sorted pass (baseline = their own Y), so
+  // scenery standing in front of them covers them exactly like characters do.
   for (const proj of state.projectiles) {
-    drawProjectile(proj, cam);
+    drawItems.push({ base: proj.y + (proj.h || 12), draw: () => drawProjectile(proj, cam) });
   }
   for (const proj of state.enemyProjectiles) {
-    drawEnemyProjectile(proj, cam);
+    drawItems.push({ base: proj.y + (proj.h || 12), draw: () => drawEnemyProjectile(proj, cam) });
   }
+  drawItems.sort((a, b) => a.base - b.base);
+  for (const it of drawItems) it.draw();
+
+  drawParticles(cam);
+  ctx.restore(); // end the scene pass (and any boss stomp shake)
+
+  // Boss overlay UI (energy bar, speech bubble, label) stays on top of the scene
+  drawBossUI(cam, time);
 
   // Mouse cursor indicator (desktop): a move-arrow by default, switching to a
   // target/crosshair only while the RIGHT button is firing. Hidden while the
@@ -3036,7 +4268,7 @@ function renderPubInterior(time, elapsedIn) {
     const wy = H * 0.66 - wh + floatY;
     drawCharBody(w.x, wy, 35, wh,
       { shirt: w.dress, pants: w.dress, skin: '#f5cba7', hair: w.hair },
-      { walkPhase: 0, moving: false, facing: i % 2 === 0 ? 1 : -1, time: time });
+      { walkPhase: 0, moving: false, facing: i % 2 === 0 ? 1 : -1, time: time, build: 'female', hairLen: 12 });
     // cocktail in hand
     ctx.fillStyle = '#e17055';
     ctx.fillRect(w.x + 25, wy + wh * 0.42, 7, 11);
