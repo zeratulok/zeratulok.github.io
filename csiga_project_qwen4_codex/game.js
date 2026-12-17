@@ -5126,7 +5126,8 @@ function updateRelicDisplay() {
   const st = charGameStates[currentChar];
   const found = st ? st.relicsFound : 0;
   if (found > 0 && found < 5) {
-    el.textContent = '\u{1F3FA} Relics ' + found + '/5';
+    // Compact "icon count/5" on mobile (the HUD has no room for the word).
+    el.textContent = isMobile ? '\u{1F3FA} ' + found + '/5' : '\u{1F3FA} Relics ' + found + '/5';
     el.classList.remove('hidden');
   } else {
     el.classList.add('hidden');
@@ -5340,19 +5341,31 @@ function setupInput() {
 
   // D-pad: one circular pad split into eight 45° sectors. A finger anywhere on
   // the pad sets the matching direction flags (two flags together = diagonal);
-  // sliding between sectors updates live thanks to pointer capture. The hub is
-  // a dead-zone so a resting thumb does not drift the character.
+  // sliding between sectors updates live thanks to pointer capture. A knob
+  // follows the finger (clamped to the base radius) so the touch point is
+  // always visible. The hub is a dead-zone so a resting thumb does not drift.
   const dpad = document.getElementById('touch-dpad');
   if (dpad) {
     let dpadPointer = null;
     const glyphs = dpad.querySelectorAll('.dpad-glyph');
+    const knob = dpad.querySelector('#dpad-knob');
     const setGlyph = sector => {
       glyphs.forEach(g => g.classList.toggle('active', Number(g.dataset.sector) === sector));
+    };
+    const moveKnob = (dx, dy) => {
+      if (!knob) return;
+      const r = dpad.getBoundingClientRect();
+      const max = r.width / 2 - 26; // knob radius 23px + a little slack
+      const len = Math.hypot(dx, dy);
+      if (len > max && len > 0) { dx = dx / len * max; dy = dy / len * max; }
+      knob.style.transform = 'translate(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px)';
     };
     const clearDpad = () => {
       touchState.left = false; touchState.right = false;
       touchState.up = false; touchState.down = false;
       setGlyph(-99);
+      if (knob) knob.style.transform = '';
+      dpad.classList.remove('pressed');
     };
     dpadClearFn = clearDpad;
     const applyDpad = e => {
@@ -5367,6 +5380,8 @@ function setupInput() {
       touchState.down  = (s === 1 || s === 2 || s === 3);
       touchState.up    = (s === -1 || s === -2 || s === -3);
       setGlyph(((s % 8) + 8) % 8);
+      dpad.classList.add('pressed');
+      moveKnob(dx, dy);
     };
     dpad.addEventListener('pointerdown', e => {
       e.preventDefault();
