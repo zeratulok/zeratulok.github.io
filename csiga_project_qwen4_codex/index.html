@@ -100,17 +100,17 @@
 
   <!-- Touch Controls -->
   <div id="touch-controls" class="hidden">
+    <!-- Circular eight-sector d-pad: touching any sector sets that direction,
+         two adjacent flags combine into diagonals. Glyphs are visual only. -->
     <div id="touch-dpad">
-      <div class="touch-dpad-row">
-        <button class="touch-btn" id="btn-up">▲</button>
-      </div>
-      <div class="touch-dpad-row">
-        <button class="touch-btn" id="btn-left">◀</button>
-        <button class="touch-btn" id="btn-right">▶</button>
-      </div>
-      <div class="touch-dpad-row">
-        <button class="touch-btn" id="btn-down">▼</button>
-      </div>
+      <span class="dpad-glyph" data-sector="6" style="left:50%; top:11%;">▲</span>
+      <span class="dpad-glyph" data-sector="7" style="left:78%; top:22%;">↗</span>
+      <span class="dpad-glyph" data-sector="0" style="left:89%; top:50%;">▶</span>
+      <span class="dpad-glyph" data-sector="1" style="left:78%; top:78%;">↘</span>
+      <span class="dpad-glyph" data-sector="2" style="left:50%; top:89%;">▼</span>
+      <span class="dpad-glyph" data-sector="3" style="left:22%; top:78%;">↙</span>
+      <span class="dpad-glyph" data-sector="4" style="left:11%; top:50%;">◀</span>
+      <span class="dpad-glyph" data-sector="5" style="left:22%; top:22%;">↖</span>
     </div>
     <div id="touch-actions">
       <button class="touch-btn" id="btn-fire">🔥</button>
@@ -132,7 +132,7 @@
   </div>
 
   <!-- Rotating gameplay hints -->
-  <div id="hint-bar"></div>
+  <div id="hint-bar"><span id="hint-scroll"></span></div>
 
   <!-- End Game Sequence (rendered on the canvas with the real game characters) -->
   <div id="endgame-screen" class="screen">

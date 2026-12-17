@@ -33,6 +33,11 @@ const ALLY_BOSS_SHOT_CAP = 3;  // max ally gunshots per summon while the boss fi
 const FIRE_WINDOW_MS   = 400;  // ms: rolling window counting enemy shots for the maxFiring limit
 const POINTER_IDLE_MS  = 5000; // ms: hide mouse indicators after this much mouse inactivity
 
+// Mobile view zoom: on phones the world is rendered into a virtual viewport
+// 1/ZOOM the size of the physical screen and the canvas is CSS-stretched back
+// to full size, so everything appears at 70% and more of each level fits.
+const MOBILE_VIEW_ZOOM = 0.7;
+
 // --- Entity size tuning (single place to adjust scales) ---
 const CHAR_SCALE = 1.15;    // characters, enemies and bosses
 const PICKUP_SCALE = 1.25;  // collectibles
@@ -584,6 +589,8 @@ let isMobile = false;
 let difficultyPreviewOn = false; // true while the difficulty-select screen is shown
 let keys = {};
 let touchState = { left:false, right:false, up:false, down:false, fire:false };
+// Set by the d-pad wiring so control resets can clear the highlighted sector.
+let dpadClearFn = null;
 // Mouse controls (desktop): hold LEFT button to walk toward the cursor,
 // RIGHT button fires at the cursor. mouse.x/y are canvas (screen) coordinates.
 let mouse = { x: 0, y: 0, left: false, right: false, over: false, lastMoveClock: -1e9 };
@@ -5061,6 +5068,7 @@ function resetControlState() {
   touchState.left = false; touchState.right = false;
   touchState.up = false; touchState.down = false;
   touchState.fire = false;
+  if (dpadClearFn) dpadClearFn(); // clear the d-pad sector highlight too
   mouse.left = false;
   mouse.right = false;
   mouse.lastMoveClock = globalClock; // pointer idle timer starts fresh
@@ -5152,7 +5160,7 @@ function updateHeartsDisplay() {
 }
 
 // --- Hint bar (rotating tips at the bottom of the screen) ---
-const CONTROL_HINT = 'Move: arrows/WASD or hold LEFT mouse button to walk to the cursor. SHIFT = run! G = ROLL, H = summon ally (runs over + shoots enemies, long cooldown). Snap the mouse while a shot flies in to auto-DODGE. Fire: SPACE or RIGHT mouse button — cornered? It jabs at point-blank range. Mobile: on-screen buttons. At the end of every stage a BIG boss waits — wear down its energy bar!';
+const CONTROL_HINT = 'Move: arrows/WASD or hold LEFT mouse button to walk to the cursor. SHIFT = run! G = ROLL, H = summon ally (runs over + shoots enemies, long cooldown). Snap the mouse while a shot flies in to auto-DODGE. Fire: SPACE or RIGHT mouse button — cornered? It jabs at point-blank range. Mobile: drag the round d-pad to move (diagonals work!), tap FIRE to shoot. At the end of every stage a BIG boss waits — wear down its energy bar!';
 const CHAR_HINTS = [
   [
     'Adriano is hungry for a csiga — but the Szeged shoppers stand in the way.',
@@ -5222,9 +5230,21 @@ function hintText() {
 
 function scheduleHint() {
   const el = document.getElementById('hint-bar');
-  if (!el) return;
-  el.textContent = hintText();
+  const scroll = document.getElementById('hint-scroll');
+  if (!el || !scroll) return;
+  scroll.textContent = hintText();
   el.classList.add('visible');
+  if (isMobile) {
+    // Mobile: the hint bar is a thin bottom ticker scrolling right-to-left.
+    // Restart the marquee and pick a readable speed (~70 px/s) from the text
+    // length, so short hints do not crawl and long ones do not race.
+    const spanW = el.clientWidth + scroll.textContent.length * 6.5;
+    const dur = Math.min(30, Math.max(8, spanW / 70));
+    scroll.style.animation = 'none';
+    void scroll.offsetWidth; // force reflow so the restart takes effect
+    scroll.style.animation = '';
+    scroll.style.animationDuration = dur.toFixed(1) + 's';
+  }
   clearTimeout(hintTimer);
   hintTimer = setTimeout(function () {
     el.classList.remove('visible');
@@ -5298,18 +5318,61 @@ function setupInput() {
   document.addEventListener('keyup', e => { keys[e.code] = false; });
 
   // Touch controls
-  const touchBtns = ['btn-left','btn-right','btn-up','btn-down','btn-fire'];
-  const touchMap = { 'btn-left':'left', 'btn-right':'right', 'btn-up':'up', 'btn-down':'down', 'btn-fire':'fire' };
+  // Fire button: separate from the d-pad so two fingers work at once.
+  const fireBtn = document.getElementById('btn-fire');
+  if (fireBtn) {
+    fireBtn.addEventListener('touchstart', e => { e.preventDefault(); touchState.fire = true; });
+    fireBtn.addEventListener('touchend', e => { e.preventDefault(); touchState.fire = false; });
+    fireBtn.addEventListener('mousedown', e => { touchState.fire = true; });
+    fireBtn.addEventListener('mouseup', e => { touchState.fire = false; });
+  }
 
-  touchBtns.forEach(id => {
-    const btn = document.getElementById(id);
-    if (!btn) return;
-    const key = touchMap[id];
-    btn.addEventListener('touchstart', e => { e.preventDefault(); touchState[key] = true; });
-    btn.addEventListener('touchend', e => { e.preventDefault(); touchState[key] = false; });
-    btn.addEventListener('mousedown', e => { touchState[key] = true; });
-    btn.addEventListener('mouseup', e => { touchState[key] = false; });
-  });
+  // D-pad: one circular pad split into eight 45° sectors. A finger anywhere on
+  // the pad sets the matching direction flags (two flags together = diagonal);
+  // sliding between sectors updates live thanks to pointer capture. The hub is
+  // a dead-zone so a resting thumb does not drift the character.
+  const dpad = document.getElementById('touch-dpad');
+  if (dpad) {
+    let dpadPointer = null;
+    const glyphs = dpad.querySelectorAll('.dpad-glyph');
+    const setGlyph = sector => {
+      glyphs.forEach(g => g.classList.toggle('active', Number(g.dataset.sector) === sector));
+    };
+    const clearDpad = () => {
+      touchState.left = false; touchState.right = false;
+      touchState.up = false; touchState.down = false;
+      setGlyph(-99);
+    };
+    dpadClearFn = clearDpad;
+    const applyDpad = e => {
+      const r = dpad.getBoundingClientRect();
+      const dx = e.clientX - (r.left + r.width / 2);
+      const dy = e.clientY - (r.top + r.height / 2);
+      if (Math.hypot(dx, dy) < r.width * 0.14) { clearDpad(); return; }
+      // Screen coordinates: angle 0 = right, +PI/2 = down. Round into 8 sectors.
+      const s = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)); // -4..4
+      touchState.right = (s === 0 || s === 1 || s === -1);
+      touchState.left  = (s === 3 || s === -3 || s === 4 || s === -4);
+      touchState.down  = (s === 1 || s === 2 || s === 3);
+      touchState.up    = (s === -1 || s === -2 || s === -3);
+      setGlyph(((s % 8) + 8) % 8);
+    };
+    dpad.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      dpadPointer = e.pointerId;
+      try { dpad.setPointerCapture(e.pointerId); } catch (err) {}
+      applyDpad(e);
+    });
+    dpad.addEventListener('pointermove', e => {
+      if (e.pointerId === dpadPointer) applyDpad(e);
+    });
+    const endDpad = e => {
+      if (e.pointerId === dpadPointer) { dpadPointer = null; clearDpad(); }
+    };
+    dpad.addEventListener('pointerup', endDpad);
+    dpad.addEventListener('pointercancel', endDpad);
+    dpad.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+  }
 
   // Dodge button: one roll per press (never held/repeating)
   const dodgeBtn = document.getElementById('btn-dodge');
@@ -5336,8 +5399,15 @@ function setupInput() {
   }
 }
 
-function showTouchControls() {
+// Mobile detection: touch-device UA or a narrow window. Called at init (before
+// the canvas is sized, so the 70% mobile zoom applies from the first frame)
+// and again when gameplay starts.
+function detectMobile() {
   isMobile = /Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth < 768;
+}
+
+function showTouchControls() {
+  detectMobile();
   const tc = document.getElementById('touch-controls');
   if (isMobile) tc.classList.remove('hidden');
   else tc.classList.add('hidden');
@@ -7022,10 +7092,20 @@ function setupCanvas() {
   canvas = document.getElementById('gameCanvas');
   ctx = canvas.getContext('2d');
   function resize() {
-    W = window.innerWidth;
-    H = window.innerHeight;
+    // Mobile view: render the world into a virtual viewport 1/ZOOM the size of
+    // the physical screen, then CSS-stretch the canvas back to full size. The
+    // browser scales it down, so everything (characters, enemies, scenery, HUD
+    // canvas text) appears at 70% and ~43% more of each level fits on screen.
+    // All game logic keeps working in virtual pixels — no gameplay changes.
+    const physW = window.innerWidth;
+    const physH = window.innerHeight;
+    const zoom = isMobile ? MOBILE_VIEW_ZOOM : 1;
+    W = Math.round(physW / zoom);
+    H = Math.round(physH / zoom);
     canvas.width = W;
     canvas.height = H;
+    canvas.style.width = physW + 'px';
+    canvas.style.height = physH + 'px';
     // Recalculate level targets and decorations based on H
     recalcLevels();
   }
@@ -7154,6 +7234,7 @@ function runLoadingScreen() {
 
 // --- Initialization ---
 function init() {
+  detectMobile(); // before the canvas is sized: mobile zoom applies from frame one
   setupCanvas();
   setupInput();
   setupMouse();
