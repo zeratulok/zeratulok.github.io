@@ -5160,7 +5160,14 @@ function updateHeartsDisplay() {
 }
 
 // --- Hint bar (rotating tips at the bottom of the screen) ---
-const CONTROL_HINT = 'Move: arrows/WASD or hold LEFT mouse button to walk to the cursor. SHIFT = run! G = ROLL, H = summon ally (runs over + shoots enemies, long cooldown). Snap the mouse while a shot flies in to auto-DODGE. Fire: SPACE or RIGHT mouse button — cornered? It jabs at point-blank range. Mobile: drag the round d-pad to move (diagonals work!), tap FIRE to shoot. At the end of every stage a BIG boss waits — wear down its energy bar!';
+// Control tips are split into short chunks: one giant string would take ~30s
+// to fully scroll past on a phone, so each chunk stays a readable single pass.
+const CONTROL_HINTS = [
+  'Move: arrows/WASD, or hold LEFT mouse button to walk to the cursor. SHIFT = run!',
+  'G = dodge roll. H = summon ally — she runs over enemies AND shoots them (long cooldown).',
+  'Fire: SPACE or RIGHT mouse button. Snap the mouse while a shot flies in to auto-DODGE. Cornered? You jab at point-blank!',
+  'Mobile: drag the round d-pad (diagonals work!), tap FIRE. At the end of every stage a BIG boss waits — wear down its energy bar!'
+];
 const CHAR_HINTS = [
   [
     'Adriano is hungry for a csiga — but the Szeged shoppers stand in the way.',
@@ -5218,14 +5225,14 @@ function bossFightActive() {
 }
 
 function hintPoolSize() {
-  return bossFightActive() ? BOSS_HINTS.length : 1 + (CHAR_HINTS[currentChar] || []).length;
+  return bossFightActive() ? BOSS_HINTS.length : CONTROL_HINTS.length + (CHAR_HINTS[currentChar] || []).length;
 }
 
 function hintText() {
   if (bossFightActive()) return BOSS_HINTS[hintIdx % BOSS_HINTS.length];
-  if (hintIdx === 0) return CONTROL_HINT;
+  if (hintIdx < CONTROL_HINTS.length) return CONTROL_HINTS[hintIdx];
   const list = CHAR_HINTS[currentChar] || [];
-  return list[(hintIdx - 1) % list.length] || '';
+  return list[(hintIdx - CONTROL_HINTS.length) % list.length] || '';
 }
 
 function scheduleHint() {
@@ -5234,16 +5241,20 @@ function scheduleHint() {
   if (!el || !scroll) return;
   scroll.textContent = hintText();
   el.classList.add('visible');
+  let showMs = 3500; // desktop: fixed pill display time
   if (isMobile) {
-    // Mobile: the hint bar is a thin bottom ticker scrolling right-to-left.
-    // Restart the marquee and pick a readable speed (~70 px/s) from the text
-    // length, so short hints do not crawl and long ones do not race.
+    // Mobile: the hint is a thin ticker that must finish scrolling fully
+    // across the strip before it fades — no more mid-screen cut-offs.
+    // Longer hints scroll a little faster, but capped at ~95 px/s so the
+    // text always stays readable.
+    const speed = Math.min(95, 68 + scroll.textContent.length * 0.06);
     const spanW = el.clientWidth + scroll.textContent.length * 6.5;
-    const dur = Math.min(30, Math.max(8, spanW / 70));
+    const dur = spanW / speed;
     scroll.style.animation = 'none';
     void scroll.offsetWidth; // force reflow so the restart takes effect
     scroll.style.animation = '';
     scroll.style.animationDuration = dur.toFixed(1) + 's';
+    showMs = dur * 1000 + 800; // stay visible until the text has left the screen
   }
   clearTimeout(hintTimer);
   hintTimer = setTimeout(function () {
@@ -5252,7 +5263,7 @@ function scheduleHint() {
       hintIdx = (hintIdx + 1) % hintPoolSize();
       scheduleHint();
     }, 1600);
-  }, 3500);
+  }, showMs);
 }
 
 function startHints() {
@@ -5403,7 +5414,9 @@ function setupInput() {
 // the canvas is sized, so the 70% mobile zoom applies from the first frame)
 // and again when gameplay starts.
 function detectMobile() {
-  isMobile = /Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth < 768;
+  // <= 768 matches the max-width: 768px media queries in style.css exactly,
+  // so the ticker CSS and the ticker hint timing can never disagree.
+  isMobile = /Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth <= 768;
 }
 
 function showTouchControls() {
