@@ -864,7 +864,14 @@ function respawnEnemy(state, charIdx, enemy) {
 // --- Particle System ---
 let particles = [];
 
+// PERF: hard cap on live decorative particles. Boss fights throw volleys, hit
+// bursts and explosions constantly, and the extra alpha-blended draws choke
+// weak mobile GPUs. Float-text ("DODGED!") and slash effects push straight
+// into the array and are never dropped by this cap.
+function maxParticles() { return isMobile ? 80 : 400; }
+
 function spawnParticle(x, y, vx, vy, life, size, color, gravity) {
+  if (particles.length >= maxParticles()) return;
   particles.push({ x, y, vx, vy, life, maxLife: life, size, color, gravity: gravity || 0 });
 }
 
@@ -897,19 +904,22 @@ function spawnSlash(x, y, ang) {
 
 function spawnAmbient(state) {
   const cam = state.camera;
-  if (currentChar === 1 && Math.random() < 0.06) {
+  // PERF: halve ambient weather density on mobile -- these particles live for
+  // seconds, so the spawn rate decides how many are on screen at once.
+  const ambP = isMobile ? 0.5 : 1;
+  if (currentChar === 1 && Math.random() < 0.06 * ambP) {
     // falling leaves in the forest
     spawnParticle(cam.x + Math.random() * W, cam.y - 10,
       -0.3 - Math.random() * 0.3, 0.5 + Math.random() * 0.5, 7000, 3, '#8BC34A');
-  } else if (currentChar === 4 && Math.random() < 0.12) {
+  } else if (currentChar === 4 && Math.random() < 0.12 * ambP) {
     // snow in Switzerland
     spawnParticle(cam.x + Math.random() * W, cam.y - 10,
       0.2 + Math.random() * 0.3, 0.7 + Math.random() * 0.5, 7000, 2 + Math.random() * 1.5, 'rgba(255,255,255,0.85)');
-  } else if (currentChar === 5 && Math.random() < 0.05) {
+  } else if (currentChar === 5 && Math.random() < 0.05 * ambP) {
     // rising data sparks in the server room
     spawnParticle(cam.x + Math.random() * W, cam.y + H * Math.random(),
       0, -0.6 - Math.random() * 0.5, 2500, 1.5 + Math.random() * 1.5, '#00e5b0');
-  } else if (currentChar === 0 && Math.random() < 0.03) {
+  } else if (currentChar === 0 && Math.random() < 0.03 * ambP) {
     // city dust
     spawnParticle(cam.x + Math.random() * W, groundY() + 6,
       0.3 + Math.random() * 0.3, -0.1, 3000, 2, 'rgba(200,200,200,0.4)');
@@ -5173,11 +5183,20 @@ function updateHeartsDisplay() {
 // --- Hint bar (rotating tips at the bottom of the screen) ---
 // Control tips are split into short chunks: one giant string would take ~30s
 // to fully scroll past on a phone, so each chunk stays a readable single pass.
+// Desktop control hints (keyboard/mouse specific). The WASD/mouse/SHIFT text
+// is irrelevant on a phone, so mobile gets its own list below instead.
 const CONTROL_HINTS = [
   'Move: arrows/WASD, or hold LEFT mouse button to walk to the cursor. SHIFT = run!',
   'G = dodge roll. H = summon ally — she runs over enemies AND shoots them (long cooldown).',
   'Fire: SPACE or RIGHT mouse button. Snap the mouse while a shot flies in to auto-DODGE. Cornered? You jab at point-blank!',
-  'Mobile: drag the round d-pad (diagonals work!), tap FIRE. At the end of every stage a BIG boss waits — wear down its energy bar!'
+  'At the end of every stage a BIG boss waits — wear down its energy bar!'
+];
+// Mobile control hints: touch-only wording (d-pad, FIRE, DODGE and HELP
+// buttons). Shown instead of CONTROL_HINTS when isMobile.
+const MOBILE_CONTROL_HINTS = [
+  'Move: drag the round d-pad — diagonals work! Tap FIRE to shoot.',
+  'Tap DODGE to roll out of danger. Tap HELP to summon your ally — she runs over enemies AND shoots them.',
+  'At the end of every stage a BIG boss waits — wear down its energy bar!'
 ];
 const CHAR_HINTS = [
   [
@@ -5235,15 +5254,36 @@ function bossFightActive() {
   return !!(b && b.spawned && !b.defeated);
 }
 
+// Device-appropriate hint lists. The boss list only differs in one entry on
+// touch devices (the SHIFT/mouse hint becomes a DODGE-button hint).
+const MOBILE_BOSS_DODGE_HINT = 'The boss fires faster volleys than any minion. Keep moving and tap DODGE to roll away!';
+let mobileBossHintsCache = null;
+
+function controlHints() {
+  return isMobile ? MOBILE_CONTROL_HINTS : CONTROL_HINTS;
+}
+
+function bossHints() {
+  if (!isMobile) return BOSS_HINTS;
+  if (!mobileBossHintsCache) {
+    mobileBossHintsCache = BOSS_HINTS.map((h, i) => (i === 2 ? MOBILE_BOSS_DODGE_HINT : h));
+  }
+  return mobileBossHintsCache;
+}
+
 function hintPoolSize() {
-  return bossFightActive() ? BOSS_HINTS.length : CONTROL_HINTS.length + (CHAR_HINTS[currentChar] || []).length;
+  return bossFightActive() ? bossHints().length : controlHints().length + (CHAR_HINTS[currentChar] || []).length;
 }
 
 function hintText() {
-  if (bossFightActive()) return BOSS_HINTS[hintIdx % BOSS_HINTS.length];
-  if (hintIdx < CONTROL_HINTS.length) return CONTROL_HINTS[hintIdx];
+  if (bossFightActive()) {
+    const bh = bossHints();
+    return bh[hintIdx % bh.length];
+  }
+  const ch = controlHints();
+  if (hintIdx < ch.length) return ch[hintIdx];
   const list = CHAR_HINTS[currentChar] || [];
-  return list[(hintIdx - CONTROL_HINTS.length) % list.length] || '';
+  return list[(hintIdx - ch.length) % list.length] || '';
 }
 
 function scheduleHint() {
@@ -5360,13 +5400,23 @@ function setupInput() {
     let dpadPointer = null;
     const glyphs = dpad.querySelectorAll('.dpad-glyph');
     const knob = dpad.querySelector('#dpad-knob');
+    // PERF: touchscreens deliver pointermove at 120-240 Hz. The old handler
+    // called getBoundingClientRect() on EVERY event -- right after a knob
+    // style write, which forces a synchronous layout (classic thrash) -- and
+    // toggled classes on all 8 glyphs per event. That is what made the game
+    // stutter while the controls were held. Now the rect is cached (refreshed
+    // on pointerdown and window resize) and every DOM write is guarded by
+    // change detection, so holding the d-pad costs almost nothing per event.
+    let dpadRect = null;
+    let lastSector = -99, lastDx = 0, lastDy = 0, lastActive = false;
+    const refreshDpadRect = () => { dpadRect = dpad.getBoundingClientRect(); };
+    window.addEventListener('resize', refreshDpadRect);
     const setGlyph = sector => {
       glyphs.forEach(g => g.classList.toggle('active', Number(g.dataset.sector) === sector));
     };
     const moveKnob = (dx, dy) => {
-      if (!knob) return;
-      const r = dpad.getBoundingClientRect();
-      const max = r.width / 2 - 26; // knob radius 23px + a little slack
+      if (!knob || !dpadRect) return;
+      const max = dpadRect.width / 2 - 26; // knob radius 23px + a little slack
       const len = Math.hypot(dx, dy);
       if (len > max && len > 0) { dx = dx / len * max; dy = dy / len * max; }
       knob.style.transform = 'translate(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px)';
@@ -5374,32 +5424,41 @@ function setupInput() {
     const clearDpad = () => {
       touchState.left = false; touchState.right = false;
       touchState.up = false; touchState.down = false;
+      if (!lastActive) return; // visuals already cleared -- skip the DOM writes
+      lastActive = false; lastSector = -99; lastDx = 0; lastDy = 0;
       setGlyph(-99);
       if (knob) knob.style.transform = '';
       dpad.classList.remove('pressed');
     };
     dpadClearFn = clearDpad;
     const applyDpad = e => {
-      const r = dpad.getBoundingClientRect();
-      const dx = e.clientX - (r.left + r.width / 2);
-      const dy = e.clientY - (r.top + r.height / 2);
+      if (!dpadRect) refreshDpadRect();
+      const dx = e.clientX - (dpadRect.left + dpadRect.width / 2);
+      const dy = e.clientY - (dpadRect.top + dpadRect.height / 2);
       // Small fixed dead-zone (8px) — just enough to ignore centre jitter.
       // The old 14%-of-width zone (~35px across) swallowed short drags and
       // made the knob feel dead until the finger moved well outside it.
       if (Math.hypot(dx, dy) < 8) { clearDpad(); return; }
       // Screen coordinates: angle 0 = right, +PI/2 = down. Round into 8 sectors.
       const s = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)); // -4..4
+      const sector = ((s % 8) + 8) % 8;
+      const sectorChanged = sector !== lastSector;
+      const movedEnough = Math.abs(dx - lastDx) > 0.75 || Math.abs(dy - lastDy) > 0.75;
+      // Nothing visible would change -> skip all DOM work for this event.
+      if (!sectorChanged && !movedEnough && lastActive) return;
+      lastSector = sector; lastDx = dx; lastDy = dy; lastActive = true;
       touchState.right = (s === 0 || s === 1 || s === -1);
       touchState.left  = (s === 3 || s === -3 || s === 4 || s === -4);
       touchState.down  = (s === 1 || s === 2 || s === 3);
       touchState.up    = (s === -1 || s === -2 || s === -3);
-      setGlyph(((s % 8) + 8) % 8);
-      dpad.classList.add('pressed');
+      if (sectorChanged) setGlyph(sector);
+      if (!dpad.classList.contains('pressed')) dpad.classList.add('pressed');
       moveKnob(dx, dy);
     };
     dpad.addEventListener('pointerdown', e => {
       e.preventDefault();
       dpadPointer = e.pointerId;
+      refreshDpadRect(); // the pad may have moved since the last touch
       try { dpad.setPointerCapture(e.pointerId); } catch (err) {}
       applyDpad(e);
     });
@@ -5503,26 +5562,28 @@ function setupFullscreen() {
 // pct = readiness (0 = just used / recharging, 1 = ready to fire again).
 function updateActionBtn(btn, pct) {
   if (!btn) return;
+  // PERF: this runs every frame. Writing a conic-gradient string makes the
+  // browser re-parse and re-rasterise the ring, so cache the last angle and
+  // only touch the DOM when the displayed value actually changed.
+  const deg = Math.round(pct * 360);
+  const ready = pct >= 1;
+  if (deg === btn._lastDeg && ready === btn._wasReady) return;
+  btn._lastDeg = deg;
   const ring = btn.querySelector('.cd-ring');
-  const cooling = pct < 1;
   if (ring) {
     ring.style.display = 'block';
-    if (cooling) {
-      const deg = Math.round(pct * 360);
-      ring.style.background = 'conic-gradient(#4cd137 0deg, #4cd137 ' + deg + 'deg, rgba(255,255,255,0.12) ' + deg + 'deg, rgba(255,255,255,0.12) 360deg)';
-    } else {
-      // Fully charged: keep a solid green ring so the button reads as usable
-      ring.style.background = 'conic-gradient(#4cd137 0deg, #4cd137 360deg)';
-    }
+    ring.style.background = ready
+      ? 'conic-gradient(#4cd137 0deg, #4cd137 360deg)' // fully charged: solid green ring
+      : 'conic-gradient(#4cd137 0deg, #4cd137 ' + deg + 'deg, rgba(255,255,255,0.12) ' + deg + 'deg, rgba(255,255,255,0.12) 360deg)';
   }
-  btn.classList.toggle('cooling', cooling);
-  btn.classList.toggle('ready', !cooling);
-  if (!cooling && !btn._wasReady) {
+  btn.classList.toggle('cooling', !ready);
+  btn.classList.toggle('ready', ready);
+  if (ready && !btn._wasReady) {
     btn.classList.remove('ready-flash');
     void btn.offsetWidth; // force reflow so the one-shot animation can replay
     btn.classList.add('ready-flash');
   }
-  btn._wasReady = !cooling;
+  btn._wasReady = ready;
 }
 
 function updateDodgeHud(state) {
@@ -5530,8 +5591,12 @@ function updateDodgeHud(state) {
   if (!fill) return;
   const rolling = state.dodgeTimer > 0;
   const pct = rolling ? 0 : Math.max(0, Math.min(1, 1 - state.dodgeCooldown / DODGE_COOLDOWN));
-  fill.style.width = Math.round(pct * 100) + '%';
-  fill.style.background = rolling ? '#e94560' : (pct >= 1 ? '#4cd137' : '#ff9f43');
+  // PERF: same change-detection as updateActionBtn -- these style writes run
+  // every frame and force style recalcs on weak devices.
+  const pctStr = Math.round(pct * 100) + '%';
+  const pctBg = rolling ? '#e94560' : (pct >= 1 ? '#4cd137' : '#ff9f43');
+  if (fill._lastW !== pctStr) { fill._lastW = pctStr; fill.style.width = pctStr; }
+  if (fill._lastBg !== pctBg) { fill._lastBg = pctBg; fill.style.background = pctBg; }
   updateActionBtn(document.getElementById('btn-dodge'), pct);
   // Ally readiness meter underneath + on-screen ally button ring
   const allyFill = document.getElementById('ally-meter-fill');
@@ -5539,8 +5604,10 @@ function updateDodgeHud(state) {
   if (g) {
     const apct = g.active ? 0 : Math.max(0, Math.min(1, 1 - g.cooldown / ALLY_COOLDOWN));
     if (allyFill) {
-      allyFill.style.width = Math.round(apct * 100) + '%';
-      allyFill.style.background = g.active ? '#e94560' : (apct >= 1 ? '#4cd137' : '#ff9f43');
+      const apctStr = Math.round(apct * 100) + '%';
+      const apctBg = g.active ? '#e94560' : (apct >= 1 ? '#4cd137' : '#ff9f43');
+      if (allyFill._lastW !== apctStr) { allyFill._lastW = apctStr; allyFill.style.width = apctStr; }
+      if (allyFill._lastBg !== apctBg) { allyFill._lastBg = apctBg; allyFill.style.background = apctBg; }
     }
     updateActionBtn(document.getElementById('btn-ally'), apct);
   }
@@ -5759,9 +5826,14 @@ function drawBossBody(cam, time) {
     }
     // While marching in, the boss is translucent: a visual cue that it cannot be hurt yet
     if (boss.entering && !boss.dying) ctx.globalAlpha = 0.55;
-    // Menacing glow so the boss reads as special
-    ctx.shadowColor = '#e94560';
-    ctx.shadowBlur = boss.dying ? 0 : 18;
+    // Menacing glow so the boss reads as special.
+    // PERF: shadowBlur re-runs a blur pass for EVERY shape of the boss sprite
+    // each frame -- the single most expensive draw in the boss scene. On
+    // mobile it is skipped (aura, energy bar and label still mark the boss).
+    if (!isMobile && !boss.dying) {
+      ctx.shadowColor = '#e94560';
+      ctx.shadowBlur = 18;
+    }
     // Bosses always face the player (Pali's ant used to flip to the right).
     const bp = state.player;
     const bossFacing = (bp && (bp.x + bp.w / 2) < (boss.x + boss.w / 2)) ? -1 : 1;
@@ -6385,6 +6457,27 @@ function drawRelic(cam, rc) {
   ctx.restore();
 }
 
+// Pre-rendered vignette overlay, rebuilt whenever the canvas size changes.
+// Blitting a cached bitmap is far cheaper than evaluating a full-screen
+// radial gradient every frame (a real cost on mobile devices).
+let vignetteCanvas = null;
+let vignetteKey = '';
+function getVignette() {
+  const key = W + 'x' + H;
+  if (vignetteCanvas && vignetteKey === key) return vignetteCanvas;
+  vignetteKey = key;
+  vignetteCanvas = document.createElement('canvas');
+  vignetteCanvas.width = W;
+  vignetteCanvas.height = H;
+  const g = vignetteCanvas.getContext('2d');
+  const grad = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.38, W / 2, H / 2, Math.max(W, H) * 0.75);
+  grad.addColorStop(0, 'rgba(0,0,0,0)');
+  grad.addColorStop(1, 'rgba(0,0,0,0.22)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, W, H);
+  return vignetteCanvas;
+}
+
 function render(time) {
   const state = charGameStates[currentChar];
   const cam = state.camera;
@@ -6488,12 +6581,12 @@ function render(time) {
   drawParticles(cam);
   ctx.restore(); // end the scene pass (and any boss stomp shake)
 
-  // Soft vignette: gently darkens the screen edges to focus the eye on the action
-  const vig = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.38, W / 2, H / 2, Math.max(W, H) * 0.75);
-  vig.addColorStop(0, 'rgba(0,0,0,0)');
-  vig.addColorStop(1, 'rgba(0,0,0,0.22)');
-  ctx.fillStyle = vig;
-  ctx.fillRect(0, 0, W, H);
+  // Soft vignette: gently darkens the screen edges to focus the eye on the action.
+  // PERF: the gradient is pre-rendered once per canvas size and blitted each
+  // frame -- evaluating a full-screen radial gradient per frame is expensive
+  // on mobile GPUs.
+  const vig = getVignette();
+  if (vig) ctx.drawImage(vig, 0, 0);
 
   // Bullet-time wash: a cool tint signals the slow-motion during boss fights.
   if (bossSlowFactor(state) < 1) {
