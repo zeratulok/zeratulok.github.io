@@ -653,11 +653,21 @@ const TOKEN_THEMES = [
 ];
 const TOKEN_FALLBACK = { icon: '⭐', color: '#f1c40f' };
 
+// Stage spawn x. Desktop starts at the far left of the level. On mobile the
+// camera is clamped to world x=0 at stage start, so a left-edge spawn would
+// put the player at the very left of the screen — behind the bottom-left
+// d-pad. Spawning ~300 virtual px right (≈210 physical px) keeps the player
+// clear of the controls; everything else (enemy spread, Adriano's prank) is
+// placed relative to the player, so it adapts automatically.
+function stageStartX() {
+  return isMobile ? 300 : 80;
+}
+
 function createCharGameState(idx) {
   const diff = DIFFICULTY_CONFIG[difficulty];
   const lvl = LEVELS[idx];
   const state = {
-    player: { x: 80, y: groundY() - PLAYER_H, vx: 0, vy: 0, w: PLAYER_W, h: PLAYER_H, blinking: false, blinkTimer: 0, dying: false, dieTimer: 0, invincible: false, invTimer: 0, hearts: 3, maxHearts: 3, shield: 0, speedUntil: 0, spreadUntil: 0, rapidUntil: 0, powerShotUntil: 0, pierceUntil: 0, adminUntil: 0, doubleUntil: 0, walkPhase: 0, facing: 1, moving: false, running: false, startY: 0, aimX: 1, aimY: 0 },
+    player: { x: stageStartX(), y: groundY() - PLAYER_H, vx: 0, vy: 0, w: PLAYER_W, h: PLAYER_H, blinking: false, blinkTimer: 0, dying: false, dieTimer: 0, invincible: false, invTimer: 0, hearts: 3, maxHearts: 3, shield: 0, speedUntil: 0, spreadUntil: 0, rapidUntil: 0, powerShotUntil: 0, pierceUntil: 0, adminUntil: 0, doubleUntil: 0, walkPhase: 0, facing: 1, moving: false, running: false, startY: 0, aimX: 1, aimY: 0 },
     camera: { x: 0, y: 0, targetX: 0, targetY: 0 },
     enemies: [],
     projectiles: [],
@@ -4129,7 +4139,7 @@ function updatePlayer(state, dt) {
         boss.chargeTimer = 6000; // fresh wind-up once it starts walking back
       } else {
         // Reset to start
-        p.x = 80;
+        p.x = stageStartX();
         p.y = p.startY || (groundY() - p.h);
       }
       p.dying = false;
@@ -5343,7 +5353,8 @@ function setupInput() {
   // the pad sets the matching direction flags (two flags together = diagonal);
   // sliding between sectors updates live thanks to pointer capture. A knob
   // follows the finger (clamped to the base radius) so the touch point is
-  // always visible. The hub is a dead-zone so a resting thumb does not drift.
+  // always visible. Only a tiny dead-zone around the exact centre is ignored,
+  // so a deliberate drag of a few px registers immediately.
   const dpad = document.getElementById('touch-dpad');
   if (dpad) {
     let dpadPointer = null;
@@ -5372,7 +5383,10 @@ function setupInput() {
       const r = dpad.getBoundingClientRect();
       const dx = e.clientX - (r.left + r.width / 2);
       const dy = e.clientY - (r.top + r.height / 2);
-      if (Math.hypot(dx, dy) < r.width * 0.14) { clearDpad(); return; }
+      // Small fixed dead-zone (8px) — just enough to ignore centre jitter.
+      // The old 14%-of-width zone (~35px across) swallowed short drags and
+      // made the knob feel dead until the finger moved well outside it.
+      if (Math.hypot(dx, dy) < 8) { clearDpad(); return; }
       // Screen coordinates: angle 0 = right, +PI/2 = down. Round into 8 sectors.
       const s = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)); // -4..4
       touchState.right = (s === 0 || s === 1 || s === -1);
@@ -7089,7 +7103,7 @@ function continueGame() {
     boss.wpIndex = 3;
     boss.pauseUntil = 0;
   } else {
-    p.x = 80;
+    p.x = stageStartX();
     p.y = p.startY || (groundY() - p.h);
   }
   p.dying = false;
