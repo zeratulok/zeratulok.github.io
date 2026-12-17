@@ -2,7 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+<script>
+  // Flag the mobile layout before first paint so the CSS and game.js agree
+  // from the very first frame: UA match OR narrow window = mobile view.
+  // game.js/detectMobile() keeps this class in sync afterwards.
+  if (/Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth <= 768) {
+    document.documentElement.classList.add('mobile-view');
+  }
+</script>
 <title>CSIGA - The Game</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -22,6 +30,7 @@
 
   <!-- Intro Screen -->
   <div id="intro-screen" class="screen">
+    <button id="fullscreen-btn" class="fullscreen-btn hidden" title="Toggle fullscreen">&#9974;</button>
     <div class="intro-content">
       <h1 class="game-title">CSIGA</h1>
       <p class="game-subtitle">The Game</p>
@@ -159,6 +168,7 @@
       <label class="pause-row"><input type="checkbox" id="pause-shake" checked><span>Screen shake</span></label>
       <button id="resume-btn" class="btn-primary">Resume</button>
       <button id="pause-mainmenu-btn" class="btn-ghost">Main Menu</button>
+      <button id="pause-fullscreen-btn" class="btn-ghost hidden">Fullscreen</button>
       <p class="pause-hint">P or ESC to resume</p>
     </div>
   </div>

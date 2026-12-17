@@ -1,11 +1,20 @@
 * { margin: 0; padding: 0; box-sizing: border-box; }
 body { overflow: hidden; background: #1a1a2e; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
-#game-container { position: relative; width: 100vw; height: 100vh; overflow: hidden; }
+/* 100dvh tracks the actually visible area (it shrinks/grows with the browser's
+   address bar / toolbar), so on phones the d-pad and fire button are never
+   hidden behind the browser UI. The 100vh line is the fallback for browsers
+   without dvh support. */
+#game-container { position: relative; width: 100vw; height: 100vh; height: 100dvh; overflow: hidden; }
 #gameCanvas { display: block; width: 100%; height: 100%; }
 
 /* Screens */
 .screen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: none; z-index: 100; }
-.screen.active { display: flex; align-items: center; justify-content: center; }
+/* Screens scroll when their content is taller than the viewport (landscape
+   phones): margin:auto centres the content while it fits and lets it start at
+   the top — and stay fully scrollable — when it overflows (the align-items:
+   center approach would clip the top unreachable). */
+.screen.active { display: flex; overflow-y: auto; }
+.screen.active > * { margin: auto; }
 
 /* Loading Screen */
 #loading-screen { background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%); }
@@ -64,9 +73,9 @@ body { overflow: hidden; background: #1a1a2e; font-family: 'Segoe UI', Tahoma, G
 /* Game HUD */
 #game-hud { position: absolute; top: 0; left: 0; width: 100%; z-index: 50; pointer-events: none; }
 #character-bar { display: flex; gap: 8px; padding: 10px 15px 10px 115px; pointer-events: auto; }
-.pause-btn { position: absolute; top: 10px; left: 15px; width: 42px; height: 42px; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: rgba(0,0,0,0.6); border: 2px solid rgba(255,255,255,0.2); color: #eee; font-size: 1.15rem; line-height: 1; cursor: pointer; pointer-events: auto; backdrop-filter: blur(5px); transition: border-color 0.2s; }
+.pause-btn { position: absolute; top: calc(10px + env(safe-area-inset-top, 0px)); left: calc(15px + env(safe-area-inset-left, 0px)); width: 42px; height: 42px; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: rgba(0,0,0,0.6); border: 2px solid rgba(255,255,255,0.2); color: #eee; font-size: 1.15rem; line-height: 1; cursor: pointer; pointer-events: auto; backdrop-filter: blur(5px); transition: border-color 0.2s; }
 .pause-btn:hover { border-color: #e94560; }
-.mute-btn { position: absolute; top: 10px; left: 63px; width: 42px; height: 42px; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: rgba(0,0,0,0.6); border: 2px solid rgba(255,255,255,0.2); color: #eee; font-size: 1.15rem; line-height: 1; cursor: pointer; pointer-events: auto; backdrop-filter: blur(5px); transition: border-color 0.2s; }
+.mute-btn { position: absolute; top: calc(10px + env(safe-area-inset-top, 0px)); left: calc(63px + env(safe-area-inset-left, 0px)); width: 42px; height: 42px; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: rgba(0,0,0,0.6); border: 2px solid rgba(255,255,255,0.2); color: #eee; font-size: 1.15rem; line-height: 1; cursor: pointer; pointer-events: auto; backdrop-filter: blur(5px); transition: border-color 0.2s; }
 .mute-btn:hover { border-color: #e94560; }
 .mute-btn.muted { opacity: 0.45; }
 .mute-btn:not(.muted) { color: #ffd700; border-color: rgba(255,215,0,0.45); }
@@ -82,7 +91,7 @@ body { overflow: hidden; background: #1a1a2e; font-family: 'Segoe UI', Tahoma, G
 .char-tab.completed .tab-status { color: #888; }
 .char-tab .tab-status .tab-stars { color: #ffd700; letter-spacing: 1px; text-shadow: 0 0 6px rgba(255,215,0,0.5); }
 
-#score-display { position: absolute; top: 10px; right: 15px; background: rgba(0,0,0,0.6); padding: 8px 16px; border-radius: 8px; color: #eee; font-size: 1rem; pointer-events: auto; backdrop-filter: blur(5px); }
+#score-display { position: absolute; top: calc(10px + env(safe-area-inset-top, 0px)); right: calc(15px + env(safe-area-inset-right, 0px)); background: rgba(0,0,0,0.6); padding: 8px 16px; border-radius: 8px; color: #eee; font-size: 1rem; pointer-events: auto; backdrop-filter: blur(5px); }
 #score-value { color: #e94560; font-weight: bold; }
 #combo-display { display: block; margin-top: 3px; font-size: 0.78rem; font-weight: 700; color: #ff9f43; letter-spacing: 1px; text-shadow: 0 0 8px rgba(255,159,67,0.5); text-align: center; }
 #relic-display { display: block; margin-top: 2px; font-size: 0.72rem; color: #ffd700; letter-spacing: 1px; text-align: center; text-shadow: 0 0 6px rgba(255,215,0,0.4); }
@@ -116,7 +125,7 @@ body { overflow: hidden; background: #1a1a2e; font-family: 'Segoe UI', Tahoma, G
 @keyframes missionPop { from { transform: translate(-50%, -50%) scale(0.5); opacity: 0; } to { transform: translate(-50%, -50%) scale(1); opacity: 1; } }
 
 /* Touch Controls */
-#touch-controls { position: absolute; bottom: 26px; left: 0; width: 100%; display: flex; justify-content: space-between; align-items: flex-end; padding: 0 16px; z-index: 50; pointer-events: none; }
+#touch-controls { position: absolute; bottom: calc(26px + env(safe-area-inset-bottom, 0px)); left: 0; width: 100%; display: flex; justify-content: space-between; align-items: flex-end; padding: 0 calc(16px + env(safe-area-inset-right, 0px)) 0 calc(16px + env(safe-area-inset-left, 0px)); z-index: 50; pointer-events: none; }
 #touch-controls.hidden { display: none; }
 #touch-dpad { position: relative; width: 148px; height: 148px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.28); background: rgba(0,0,0,0.38); pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; }
 #touch-dpad::after { content: ''; position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: rgba(255,255,255,0.35); }
@@ -128,7 +137,7 @@ body { overflow: hidden; background: #1a1a2e; font-family: 'Segoe UI', Tahoma, G
 #btn-fire { width: 74px; height: 74px; font-size: 1.5rem; pointer-events: auto; }
 
 /* Action buttons (dodge / ally): visible on desktop AND mobile during gameplay */
-#action-buttons { position: absolute; right: 16px; bottom: 70px; display: flex; gap: 10px; z-index: 55; pointer-events: none; }
+#action-buttons { position: absolute; right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(70px + env(safe-area-inset-bottom, 0px)); display: flex; gap: 10px; z-index: 55; pointer-events: none; }
 .action-btn { position: relative; width: 62px; height: 62px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.3); background: rgba(0,0,0,0.45); color: white; cursor: pointer; pointer-events: auto; display: flex; align-items: center; justify-content: center; user-select: none; -webkit-user-select: none; transition: opacity 0.15s; }
 .action-btn:active { background: rgba(233,69,96,0.5); }
 .action-btn .action-icon { font-size: 1.4rem; line-height: 1; }
@@ -145,7 +154,7 @@ body { overflow: hidden; background: #1a1a2e; font-family: 'Segoe UI', Tahoma, G
 @keyframes readyPulse { 0%, 100% { box-shadow: 0 0 3px 0 rgba(76,209,55,0.3); } 50% { box-shadow: 0 0 14px 4px rgba(76,209,55,0.65); } }
 
 /* Hint bar */
-#hint-bar { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); max-width: 78%; background: rgba(0,0,0,0.55); color: #fff; padding: 10px 20px; border-radius: 22px; font-size: 0.95rem; line-height: 1.35; text-align: center; z-index: 45; pointer-events: none; opacity: 0; transition: opacity 0.4s ease; }
+#hint-bar { position: absolute; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); left: 50%; transform: translateX(-50%); max-width: 78%; background: rgba(0,0,0,0.55); color: #fff; padding: 10px 20px; border-radius: 22px; font-size: 0.95rem; line-height: 1.35; text-align: center; z-index: 45; pointer-events: none; opacity: 0; transition: opacity 0.4s ease; }
 #hint-bar.visible { opacity: 1; }
 #hint-scroll { display: inline-block; }
 @keyframes hintScroll { from { transform: translateX(0); } to { transform: translateX(-100%); } }
@@ -182,8 +191,10 @@ body { overflow: hidden; background: #1a1a2e; font-family: 'Segoe UI', Tahoma, G
 @keyframes ambientFloat { from { transform: translateY(0); } to { transform: translateY(-10px); } }
 
 .hidden { display: none !important; }
-#pause-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: rgba(8,10,22,0.72); backdrop-filter: blur(3px); z-index: 150; }
-.pause-panel { display: flex; flex-direction: column; align-items: center; gap: 16px; background: rgba(20,24,44,0.95); border: 2px solid rgba(233,69,96,0.6); border-radius: 14px; padding: 28px 44px; color: #eee; text-align: center; box-shadow: 0 0 40px rgba(233,69,96,0.25); }
+#pause-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: rgba(8,10,22,0.72); backdrop-filter: blur(3px); z-index: 150; overflow-y: auto; }
+.pause-panel { display: flex; flex-direction: column; align-items: center; gap: 16px; background: rgba(20,24,44,0.95); border: 2px solid rgba(233,69,96,0.6); border-radius: 14px; padding: 28px 44px; color: #eee; text-align: center; box-shadow: 0 0 40px rgba(233,69,96,0.25); margin: auto; max-height: calc(100% - 24px); overflow-y: auto; }
+.fullscreen-btn { position: absolute; top: calc(14px + env(safe-area-inset-top, 0px)); right: calc(14px + env(safe-area-inset-right, 0px)); z-index: 110; background: rgba(0,0,0,0.5); border: 2px solid rgba(255,255,255,0.25); color: #eee; border-radius: 8px; padding: 7px 12px; font-size: 1.05rem; line-height: 1; cursor: pointer; backdrop-filter: blur(5px); }
+.fullscreen-btn:hover { border-color: #e94560; }
 .pause-title { font-size: 2rem; font-weight: 800; letter-spacing: 8px; color: #e94560; margin: 0; text-shadow: 0 0 16px rgba(233,69,96,0.7); }
 .pause-row { display: flex; align-items: center; gap: 10px; font-size: 0.95rem; cursor: pointer; }
 .pause-row input[type="range"] { width: 140px; accent-color: #e94560; }
@@ -191,32 +202,49 @@ body { overflow: hidden; background: #1a1a2e; font-family: 'Segoe UI', Tahoma, G
 .pause-hint { color: #888; font-size: 0.8rem; margin: 0; }
 .save-note { color: #ffd700; font-size: 0.85rem; margin: 10px 0 0; text-align: center; text-shadow: 0 0 8px rgba(255,215,0,0.4); }
 
-/* Responsive */
-@media (max-width: 768px) {
-  .game-title { font-size: 2.5rem; letter-spacing: 4px; }
-  /* Menu screens follow the same 70% scale as the game view (matches
-     MOBILE_VIEW_ZOOM in game.js). Transform keeps the screen backgrounds
-     full-bleed while the content shrinks toward the centre; taps scale too. */
-  .loading-content, .intro-content, .difficulty-content { transform: scale(0.7); transform-origin: center center; }
-  /* Mobile hints: a thin full-width ticker along the very bottom edge, small
-     single-line text scrolling right-to-left (marquee) instead of a big pill. */
-  #hint-bar { bottom: 2px; left: 0; transform: none; width: 100%; max-width: 100%; padding: 3px 0; border-radius: 0; font-size: 0.72rem; line-height: 1.2; text-align: left; white-space: nowrap; overflow: hidden; }
-  /* One pass per hint: the text scrolls fully across, then rests off-screen
-     left until the next hint (the JS times the fade to the pass length). */
-  #hint-scroll { padding-left: 100%; animation: hintScroll 14s linear; }
-  #action-buttons { bottom: 190px; }
-  .character-preview-grid { grid-template-columns: 1fr 1fr; gap: 6px 12px; }
-  .char-preview { padding: 4px 2px; }
-  .btn-difficulty { flex-direction: column; min-width: 0; width: 100%; gap: 12px; align-items: stretch; }
-  .diff-preview { width: 100%; height: auto; }
-  #character-bar { flex-wrap: wrap; gap: 5px; padding: 8px 8px 8px 96px; }
-  .pause-btn { top: 8px; left: 8px; width: 36px; height: 36px; font-size: 1rem; }
-  .mute-btn { top: 8px; left: 50px; width: 36px; height: 36px; font-size: 1rem; }
-  .char-tab { padding: 6px 10px; font-size: 0.75rem; }
-  .intro-description p { font-size: 0.95rem; }
-  .btn-primary { padding: 12px 30px; font-size: 1rem; }
-}
+/* Responsive — mobile layout is CLASS-driven, not width-driven: game.js sets
+   html.mobile-view from its own detection (UA match OR window width <= 768px)
+   and a small head script sets it pre-paint. A landscape phone is wider than
+   768px, so a pure max-width media query would miss it — that is why the hint
+   ticker and d-pad disagreed on real devices. The class guarantees the CSS
+   and the JS engine can never disagree. */
+html.mobile-view .game-title { font-size: 2.5rem; letter-spacing: 4px; }
+/* Menu screens follow the same 70% scale as the game view (matches
+   MOBILE_VIEW_ZOOM in game.js). Transform keeps the screen backgrounds
+   full-bleed while the content shrinks toward the centre; taps scale too. */
+html.mobile-view .loading-content, html.mobile-view .intro-content, html.mobile-view .difficulty-content { transform: scale(0.7); transform-origin: center center; }
+/* Mobile hints: a thin full-width ticker along the very bottom edge, small
+   single-line text scrolling right-to-left (marquee) instead of a big pill. */
+html.mobile-view #hint-bar { bottom: calc(2px + env(safe-area-inset-bottom, 0px)); left: 0; transform: none; width: 100%; max-width: 100%; padding: 3px 0; border-radius: 0; font-size: 0.72rem; line-height: 1.2; text-align: left; white-space: nowrap; overflow: hidden; }
+/* One pass per hint: the text scrolls fully across, then rests off-screen
+   left until the next hint (the JS times the fade to the pass length). */
+html.mobile-view #hint-scroll { padding-left: 100%; animation: hintScroll 14s linear; }
+html.mobile-view #action-buttons { bottom: calc(190px + env(safe-area-inset-bottom, 0px)); }
+html.mobile-view .character-preview-grid { grid-template-columns: 1fr 1fr; gap: 6px 12px; }
+html.mobile-view .char-preview { padding: 4px 2px; }
+html.mobile-view .btn-difficulty { flex-direction: column; min-width: 0; width: 100%; gap: 12px; align-items: stretch; }
+/* Cap the preview canvas: stretched to full width it would tower over the
+   card and push Expert off even a portrait phone screen. */
+html.mobile-view .diff-preview { width: 100%; max-width: 300px; height: auto; align-self: center; }
+html.mobile-view #character-bar { flex-wrap: wrap; gap: 5px; padding: 8px 8px 8px 96px; }
+html.mobile-view .pause-btn { top: calc(8px + env(safe-area-inset-top, 0px)); left: calc(8px + env(safe-area-inset-left, 0px)); width: 36px; height: 36px; font-size: 1rem; }
+html.mobile-view .mute-btn { top: calc(8px + env(safe-area-inset-top, 0px)); left: calc(50px + env(safe-area-inset-left, 0px)); width: 36px; height: 36px; font-size: 1rem; }
+html.mobile-view .char-tab { padding: 6px 10px; font-size: 0.75rem; }
+html.mobile-view .intro-description p { font-size: 0.95rem; }
+html.mobile-view .btn-primary { padding: 12px 30px; font-size: 1rem; }
+html.mobile-view .pause-panel { padding: 20px 24px; gap: 12px; }
 @media (max-width: 480px) {
-  .character-preview-grid { grid-template-columns: 1fr 1fr; }
-  .game-title { font-size: 2rem; }
+  html.mobile-view .character-preview-grid { grid-template-columns: 1fr 1fr; }
+  html.mobile-view .game-title { font-size: 2rem; }
+}
+/* Short screens (landscape phones): shrink menus further and keep the
+   difficulty cards in a compact row so all three fit without scrolling. */
+@media (max-height: 560px) {
+  html.mobile-view .loading-content, html.mobile-view .intro-content, html.mobile-view .difficulty-content { transform: scale(0.55); }
+  html.mobile-view .game-title { font-size: 2rem; margin-bottom: 2px; }
+  html.mobile-view .game-subtitle { margin-bottom: 12px; }
+  html.mobile-view .difficulty-content h2 { font-size: 1.4rem; margin-bottom: 14px; }
+  html.mobile-view .difficulty-options { gap: 10px; }
+  html.mobile-view .btn-difficulty { flex-direction: row; align-items: center; gap: 14px; padding: 10px 14px; }
+  html.mobile-view .diff-preview { width: 150px; max-width: 150px; height: auto; flex-shrink: 0; }
 }

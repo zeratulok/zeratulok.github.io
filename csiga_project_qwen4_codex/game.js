@@ -5414,9 +5414,12 @@ function setupInput() {
 // the canvas is sized, so the 70% mobile zoom applies from the first frame)
 // and again when gameplay starts.
 function detectMobile() {
-  // <= 768 matches the max-width: 768px media queries in style.css exactly,
-  // so the ticker CSS and the ticker hint timing can never disagree.
+  // <= 768 matches the width test in the index.html head script. The CSS
+  // mobile layout is driven by the html.mobile-view class synced here, so a
+  // landscape phone (width > 768 but a mobile UA) gets the mobile look too —
+  // CSS and JS can never disagree.
   isMobile = /Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth <= 768;
+  document.documentElement.classList.toggle('mobile-view', isMobile);
 }
 
 function showTouchControls() {
@@ -5424,6 +5427,44 @@ function showTouchControls() {
   const tc = document.getElementById('touch-controls');
   if (isMobile) tc.classList.remove('hidden');
   else tc.classList.add('hidden');
+}
+
+// --- Fullscreen ---
+// Mobile browsers park their address bar / toolbar over part of the page; in
+// landscape that bottom strip can cover the d-pad and fire button. The 100dvh
+// container keeps the game inside the visible area regardless, and these
+// buttons let the player reclaim the whole screen with one tap where the
+// browser allows it (iOS Safari has no element fullscreen — the buttons stay
+// hidden there instead of doing nothing).
+function setupFullscreen() {
+  const el = document.documentElement;
+  if (!(el.requestFullscreen || el.webkitRequestFullscreen)) return;
+  const introBtn = document.getElementById('fullscreen-btn');
+  const pauseBtn = document.getElementById('pause-fullscreen-btn');
+  if (introBtn) introBtn.classList.remove('hidden');
+  if (pauseBtn) pauseBtn.classList.remove('hidden');
+  const toggle = () => {
+    const d = document;
+    if (d.fullscreenElement || d.webkitFullscreenElement) {
+      (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+    } else {
+      (el.requestFullscreen || el.webkitRequestFullscreen).call(el);
+    }
+  };
+  if (introBtn) {
+    introBtn.addEventListener('click', () => { sfxClick(); toggle(); });
+    introBtn.addEventListener('mouseenter', sfxUiHover);
+  }
+  if (pauseBtn) pauseBtn.addEventListener('click', () => { sfxClick(); toggle(); });
+  const onChange = () => {
+    // The viewport just changed size: re-detect (the width may have crossed
+    // the mobile threshold), resync the CSS class and touch controls. The
+    // window 'resize' listener in setupCanvas re-sizes the canvas itself.
+    detectMobile();
+    showTouchControls();
+  };
+  document.addEventListener('fullscreenchange', onChange);
+  document.addEventListener('webkitfullscreenchange', onChange);
 }
 
 // --- Game Loop ---
@@ -7251,6 +7292,7 @@ function init() {
   setupCanvas();
   setupInput();
   setupMouse();
+  setupFullscreen();
   loadAssets();
 
   document.getElementById('start-btn').addEventListener('click', () => { sfxClick(); startGame(false); });
