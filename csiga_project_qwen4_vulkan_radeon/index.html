@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>CSIGA — The Game</title>
+<link rel="stylesheet" href="style.css">
+<script>
+  // Flag the mobile layout before first paint so CSS and the game agree on the
+  // very first frame: UA match OR a narrow window counts as mobile.
+  if (/Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth <= 820) {
+    document.documentElement.classList.add('mobile-view');
+  }
+</script>
+</head>
+<body>
+<div id="app">
+  <canvas id="game-canvas"></canvas>
+
+  <!-- ============ INTRO SCREEN ============ -->
+  <section id="intro-screen" class="screen active">
+    <div class="panel intro-panel">
+      <h1 class="title">CSIGA</h1>
+      <p class="subtitle">The Game</p>
+
+      <div class="intro-copy">
+        <p>Six friends. Six missions. One goal: finish every mission and meet at the <strong>Trabant Pub</strong>.</p>
+        <p>Each character has their own location, their own enemies, their own projectile weapon and their own target to reach. You can switch between them freely — a character stays playable until its mission is done.</p>
+        <p class="rule-note">A mission is only completed by physically walking into the target. Clicking or tapping the objective never counts.</p>
+      </div>
+
+      <p class="roster-label">The six playable characters</p>
+      <div class="roster-grid">
+        <div class="roster-card"><span class="roster-emoji">🏙️</span><span class="roster-name">Adriano</span><span class="roster-desc">Szeged — buy a csiga at the supermarket. Shoppers block his path; he throws snails.</span></div>
+        <div class="roster-card"><span class="roster-emoji">🌲</span><span class="roster-name">Pali</span><span class="roster-desc">Forest — reach and defend his wooden house. Ants block him and invade the house; anti-pesticide spray.</span></div>
+        <div class="roster-card"><span class="roster-emoji">🏢</span><span class="roster-name">Attis</span><span class="roster-desc">Residential area — reach his flat safely. Bikini women distract him; he throws clothing. Györgyi drives them off.</span></div>
+        <div class="roster-card"><span class="roster-emoji">🏭</span><span class="roster-name">Gyurka</span><span class="roster-desc">Mercedes factory — reach his office. Workers want his advice; he throws wrenches.</span></div>
+        <div class="roster-card"><span class="roster-emoji">🏔️</span><span class="roster-name">Miki</span><span class="roster-desc">Switzerland — reach his luxury-car garage. Flying Toblerones and whiskey bottles; banknotes as ammo.</span></div>
+        <div class="roster-card"><span class="roster-emoji">🖥️</span><span class="roster-name">Sanyi</span><span class="roster-desc">Server room — reach the mainframe. Colleagues and robots; binary code projectiles.</span></div>
+      </div>
+
+      <button id="start-btn" class="btn btn-primary">Start Game</button>
+      <p class="hint-line">Desktop: arrow keys / WASD to move, Space to fire, 1–6 to switch character. Mobile: on-screen d-pad and fire button.</p>
+    </div>
+  </section>
+
+  <!-- ============ DIFFICULTY SCREEN ============ -->
+  <section id="difficulty-screen" class="screen">
+    <div class="panel diff-panel">
+      <h2>Select Difficulty</h2>
+      <div class="diff-list">
+        <button class="diff-card" data-diff="beginner">
+          <span class="diff-name">Beginner</span>
+          <span class="diff-detail"><b>3</b> enemies on screen · slow projectiles · max <b>1</b> firing at once</span>
+        </button>
+        <button class="diff-card" data-diff="intermediate">
+          <span class="diff-name">Intermediate</span>
+          <span class="diff-detail"><b>4</b> enemies on screen · faster projectiles · max <b>1</b> firing at once</span>
+        </button>
+        <button class="diff-card" data-diff="expert">
+          <span class="diff-name">Expert</span>
+          <span class="diff-detail"><b>5</b> enemies on screen · fastest projectiles · max <b>2</b> firing at once</span>
+        </button>
+      </div>
+      <button id="diff-back-btn" class="btn btn-ghost">Back</button>
+    </div>
+  </section>
+
+  <!-- ============ GAME HUD ============ -->
+  <div id="hud" class="hidden">
+    <div id="character-bar" role="tablist" aria-label="Characters"></div>
+    <div id="score-panel">
+      <span id="score-character">Adriano</span>
+      <span id="score-value">0</span>
+    </div>
+    <div id="objective-chip"><span id="objective-text"></span></div>
+    <div id="mission-banner" class="hidden">Mission Completed!</div>
+    <div id="respawn-note" class="hidden"></div>
+  </div>
+
+  <!-- ============ TOUCH CONTROLS (mobile layouts only) ============ -->
+  <div id="touch-controls" class="hidden">
+    <div id="dpad" aria-label="Movement">
+      <span class="dpad-ring"></span>
+      <span id="dpad-knob"></span>
+      <span class="dpad-arrow up">▲</span>
+      <span class="dpad-arrow down">▼</span>
+      <span class="dpad-arrow left">◀</span>
+      <span class="dpad-arrow right">▶</span>
+    </div>
+    <button id="fire-btn" aria-label="Fire">FIRE</button>
+  </div>
+
+  <!-- ============ END GAME UI ============ -->
+  <div id="endgame-ui" class="hidden">
+    <div class="panel endgame-panel">
+      <h2>Congratulations! You completed the game!</h2>
+      <p>All six missions are finished. The Trabant pub is open and the Jägermeister is cold.</p>
+      <button id="restart-btn" class="btn btn-primary">Restart</button>
+    </div>
+  </div>
+</div>
+
+<script src="js/util.js"></script>
+<script src="js/sprites.js"></script>
+<script src="js/levels.js"></script>
+<script src="js/endgame.js"></script>
+<script src="js/game.js"></script>
+<script src="js/selftest.js"></script>
+</body>
+</html>
