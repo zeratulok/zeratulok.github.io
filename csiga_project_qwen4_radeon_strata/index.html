@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>CSIGA — six friends, six missions</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="shell">
+  <canvas id="game"></canvas>
+
+  <!-- HUD: character tabs + score -->
+  <div id="hud" class="hidden">
+    <div id="tabs" aria-label="Character selection"></div>
+    <div id="scorebox">
+      <div id="score-name">Adriano</div>
+      <div id="score-val">0</div>
+      <div id="score-lbl">enemies defeated</div>
+    </div>
+  </div>
+
+  <!-- Mobile touch controls -->
+  <div id="touch" class="hidden">
+    <div id="stick-zone">
+      <div id="stick-base"><div id="stick-knob"></div></div>
+    </div>
+    <button id="fire-btn" type="button">FIRE</button>
+  </div>
+
+  <!-- Intro screen -->
+  <div id="intro" class="overlay">
+    <div class="panel">
+      <h1 class="logo">CSIGA</h1>
+      <p class="tagline">A side-scrolling adventure. Six friends. Six cities. Six impossible errands.</p>
+      <div id="char-list"></div>
+      <p class="howto">
+        Each character has his own level, enemies, weapon and target. You may switch freely
+        between characters at any time — a character stays playable until his mission is done.
+        A mission completes only when you physically reach the glowing target.
+        Complete all six missions to unlock the finale at the <b>Trabant</b> pub!
+      </p>
+      <p class="keys">Desktop: move with the arrow keys or WASD, fire with <b>Space</b>. On mobile, use the on-screen joystick and FIRE button.</p>
+      <button id="start-btn" class="big-btn" type="button">Start Game</button>
+    </div>
+  </div>
+
+  <!-- Difficulty selection -->
+  <div id="difficulty" class="overlay hidden">
+    <div class="panel">
+      <h2>Choose your difficulty</h2>
+      <div class="diff-row">
+        <button class="diff-btn" data-diff="beginner" type="button">
+          <span class="diff-name">Beginner</span>
+          <span class="diff-desc">3 enemies &middot; slow projectiles &middot; 1 enemy fires at a time</span>
+        </button>
+        <button class="diff-btn" data-diff="intermediate" type="button">
+          <span class="diff-name">Intermediate</span>
+          <span class="diff-desc">4 enemies &middot; faster projectiles &middot; 1 enemy fires at a time</span>
+        </button>
+        <button class="diff-btn" data-diff="expert" type="button">
+          <span class="diff-name">Expert</span>
+          <span class="diff-desc">5 enemies &middot; fastest projectiles &middot; up to 2 enemies fire at once</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mission complete toast -->
+  <div id="toast" class="hidden"></div>
+
+  <!-- Ending -->
+  <div id="endui" class="hidden">
+    <div class="panel end-panel">
+      <h1>Congratulations! You completed the game!</h1>
+      <p>All six missions are done. The Trabant pub is pouring the Jägermeister tonight.</p>
+      <button id="restart-btn" class="big-btn" type="button">Restart</button>
+    </div>
+  </div>
+</div>
+<script src="game.js"></script>
+</body>
+</html>
