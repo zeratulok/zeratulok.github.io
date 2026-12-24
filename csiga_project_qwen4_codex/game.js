@@ -440,6 +440,7 @@ const MUSIC_FILES = [
   'sounds/music_sanyi.mp3',   // Sanyi   - server room
 ];
 const MUSIC_END_FILE = 'sounds/music_endgame.mp3'; // Trabant pub end scene
+const MUSIC_END_XMAS_FILE = 'sounds/music_endgame_christmas.mp3'; // winter (December) theme
 const MUSIC_VOL = 0.5;   // music sits underneath the SFX channel
 const musicEls = {};     // charIdx -> looping HTMLAudioElement (lazy)
 let musicChar = -1;      // whose track is loaded/playing right now
@@ -484,18 +485,24 @@ function playMusicForChar(idx) {
 }
 
 // The Trabant pub end scene plays its own looping celebratory track, cached
-// under the 'end' key. musicChar becomes 'end' so stage tracks know to yield.
+// under the 'end' key. The winter (December) theme swaps in the Christmas
+// track instead, cached under 'endXmas'. musicChar becomes the key so the
+// stage tracks know to yield.
 function playEndMusic() {
   if (musicPct <= 0) return;
   stopMusic();
-  let el = musicEls['end'];
+  const xmas = !!WINTER_MODE;
+  const key = xmas ? 'endXmas' : 'end';
+  const other = xmas ? 'end' : 'endXmas';
+  if (musicEls[other]) { try { musicEls[other].pause(); musicEls[other].currentTime = 0; } catch (e) {} }
+  let el = musicEls[key];
   if (!el) {
-    el = new Audio(MUSIC_END_FILE);
+    el = new Audio(xmas ? MUSIC_END_XMAS_FILE : MUSIC_END_FILE);
     el.loop = true;
     el.preload = 'auto';
-    musicEls['end'] = el;
+    musicEls[key] = el;
   }
-  musicChar = 'end';
+  musicChar = key;
   el.volume = musicVolume();
   try { el.currentTime = 0; } catch (e) {}
   const p = el.play();
@@ -597,6 +604,131 @@ let mouse = { x: 0, y: 0, left: false, right: false, over: false, lastMoveClock:
 // Game wall-time (ms): advances every frame in any state. Used for the
 // mouse-indicator idle timeout (deterministic under headless stepping).
 let globalClock = 0;
+
+// --- Winter seasonal theme -----------------------------------------------
+// Active when the real-world month is December; outside December the game uses
+// the normal themes (fully reversible). Hidden cheat: typing "winter" on the
+// intro screen toggles it for testing, same idea as the "end" cheat.
+let WINTER_MODE = new Date().getMonth() === 11;
+
+// Winter default weapon: in December every character throws snowballs instead
+// of their signature weapon. The swap-weapon button (next to dodge/ally) flips
+// the active character back to their own weapon; weaponSwapped[i] tracks that
+// per character and resets with every new game.
+let weaponSwapped = [false, false, false, false, false, false];
+const WEAPON_ICONS = { snails: '🐌', pesticide: '🧴', clothing: '👕', wrenches: '🔧', banknotes: '💶', binary: '01', snowball: '❄️' };
+
+// The weapon a character actually fires right now. Outside winter everyone
+// keeps their signature weapon; in winter they start on snowballs unless the
+// player has swapped them back.
+function activeWeaponType(charIdx) {
+  const c = CHARACTERS[charIdx] || CHARACTERS[0];
+  if (!WINTER_MODE) return c.weapon;
+  return weaponSwapped[charIdx] ? c.weapon : 'snowball';
+}
+
+// Refresh the swap-weapon button: only visible in winter; its icon always
+// previews the weapon you would switch TO (snowball active -> the character's
+// own weapon icon; swapped -> the snowball).
+function updateWeaponBtn() {
+  const btn = document.getElementById('btn-weapon');
+  if (!btn) return;
+  if (!WINTER_MODE) { btn.classList.add('hidden'); return; }
+  btn.classList.remove('hidden');
+  const c = CHARACTERS[currentChar] || CHARACTERS[0];
+  const other = weaponSwapped[currentChar] ? 'snowball' : c.weapon;
+  const icon = WEAPON_ICONS[other] || '❄️';
+  const iconEl = typeof btn.querySelector === 'function' ? btn.querySelector('.action-icon') : null;
+  if (iconEl) iconEl.textContent = icon;
+  else btn.textContent = icon;
+  btn.title = weaponSwapped[currentChar] ? 'Swap weapon: snowballs' : 'Swap weapon: ' + c.weapon;
+}
+
+// Winter menu snowfall: a full-viewport canvas overlay that drifts over the
+// intro and difficulty screens (December theme only). Each time a menu screen
+// appears or changes it stays empty for 2 seconds, then snow starts slowly
+// and eases up to a gentle steady fall. Leaving the menus (or toggling winter
+// off via the hidden cheat) clears and hides it; toggling winter back on
+// restarts the timer live.
+let menuSnowFlakes = [];
+let menuSnowScreen = '';
+let menuSnowShownAt = 0;
+function updateWinterUI() {
+  document.body.classList.toggle('winter-ui', WINTER_MODE);
+}
+function menuScreenName() {
+  if (!WINTER_MODE) return '';
+  const intro = document.getElementById('intro-screen');
+  const diff = document.getElementById('difficulty-screen');
+  if (intro && intro.classList.contains('active')) return 'intro';
+  if (diff && diff.classList.contains('active')) return 'difficulty';
+  return '';
+}
+function updateMenuSnow(dt) {
+  const canvas = document.getElementById('menu-snow');
+  if (!canvas || !canvas.getContext) return;
+  const ctx = canvas.getContext('2d');
+  const screen = menuScreenName();
+  if (screen !== menuSnowScreen) {
+    // Screen appeared, switched, or closed: restart the quiet period or clear.
+    menuSnowScreen = screen;
+    menuSnowShownAt = globalClock;
+    menuSnowFlakes = [];
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    canvas.classList.toggle('hidden', !screen);
+  }
+  if (!screen) return;
+  canvas.classList.remove('hidden');
+  const w = window.innerWidth, h = window.innerHeight;
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  const age = globalClock - menuSnowShownAt;
+  if (age < 2000) return; // 2s quiet period: the sky stays clear
+  const ramp = Math.min(1, (age - 2000) / 5000); // ease in over 5s
+  const target = Math.round(8 + 42 * ramp);
+  if (menuSnowFlakes.length < target) {
+    const spawn = Math.min(2, target - menuSnowFlakes.length);
+    for (let i = 0; i < spawn; i++) {
+      menuSnowFlakes.push({
+        x: Math.random() * w,
+        y: -12 - Math.random() * 60,
+        r: 1.4 + Math.random() * 2.4,
+        vy: 16 + Math.random() * 20,
+        sway: 0.6 + Math.random() * 1.1,
+        phase: Math.random() * Math.PI * 2,
+        alpha: 0.45 + Math.random() * 0.4,
+      });
+    }
+  }
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = '#ffffff';
+  const s = dt / 1000;
+  for (let i = menuSnowFlakes.length - 1; i >= 0; i--) {
+    const f = menuSnowFlakes[i];
+    f.y += f.vy * s;
+    f.phase += s * f.sway;
+    if (f.y > h + 12) { f.y = -12; f.x = Math.random() * w; }
+    ctx.globalAlpha = f.alpha;
+    ctx.beginPath();
+    ctx.arc(f.x + Math.sin(f.phase) * 14, f.y, f.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+// Gyurka's factory and Sanyi's data centre are indoor scenes. In winter the
+// first half of the level is outdoor (snowing) and the second half is inside
+// the building (no snow, no snowmen, no Santa overhead). SPLIT_X is the
+// world-x boundary between the two halves.
+const SPLIT_X = 2500;
+function isSplitScene(charIdx) { return WINTER_MODE && (charIdx === 3 || charIdx === 5); }
+// True when the camera currently shows the outdoor half of a split scene.
+function camOutdoors(cam) { return !cam || cam.x + W * 0.5 <= SPLIT_X; }
+// Enemy types that are humanoid and therefore wear winter gear. Flying
+// objects (Toblerone / whiskey bottles) and ants never do; a serverEnemy only
+// does when it is the human colleague variant (seed >= 0.5), not the robot.
+function enemyWearsGear(type, seed) {
+  if (type === 'shopper' || type === 'bikini' || type === 'worker') return true;
+  return type === 'serverEnemy' && (seed === undefined || seed >= 0.5);
+}
 
 // --- Per-character game state ---
 // Per-character power-up tables: type id, emoji icon, glow color, pickup message.
@@ -907,19 +1039,30 @@ function spawnAmbient(state) {
   // PERF: halve ambient weather density on mobile -- these particles live for
   // seconds, so the spawn rate decides how many are on screen at once.
   const ambP = isMobile ? 0.5 : 1;
-  if (currentChar === 1 && Math.random() < 0.06 * ambP) {
+  const split = isSplitScene(currentChar);
+  const outdoors = !split || camOutdoors(cam);
+  if (WINTER_MODE && currentChar !== 4 && outdoors && Math.random() < 0.12 * ambP) {
+    // Winter snowfall: slow drifting flakes in every outdoor scene
+    // (Switzerland-style). Split scenes only snow over the outdoor half.
+    const maxX = split ? Math.min(W, SPLIT_X - cam.x) : W;
+    if (maxX > 20) {
+      spawnParticle(cam.x + Math.random() * maxX, cam.y - 10,
+        0.2 + Math.random() * 0.3, 0.7 + Math.random() * 0.5, 7000,
+        2 + Math.random() * 1.5, 'rgba(255,255,255,0.85)');
+    }
+  } else if (currentChar === 4 && Math.random() < 0.12 * ambP) {
+    // snow in Switzerland (year-round)
+    spawnParticle(cam.x + Math.random() * W, cam.y - 10,
+      0.2 + Math.random() * 0.3, 0.7 + Math.random() * 0.5, 7000, 2 + Math.random() * 1.5, 'rgba(255,255,255,0.85)');
+  } else if (currentChar === 1 && Math.random() < 0.06 * ambP) {
     // falling leaves in the forest
     spawnParticle(cam.x + Math.random() * W, cam.y - 10,
       -0.3 - Math.random() * 0.3, 0.5 + Math.random() * 0.5, 7000, 3, '#8BC34A');
-  } else if (currentChar === 4 && Math.random() < 0.12 * ambP) {
-    // snow in Switzerland
-    spawnParticle(cam.x + Math.random() * W, cam.y - 10,
-      0.2 + Math.random() * 0.3, 0.7 + Math.random() * 0.5, 7000, 2 + Math.random() * 1.5, 'rgba(255,255,255,0.85)');
-  } else if (currentChar === 5 && Math.random() < 0.05 * ambP) {
+  } else if (currentChar === 5 && (!split || !outdoors) && Math.random() < 0.05 * ambP) {
     // rising data sparks in the server room
     spawnParticle(cam.x + Math.random() * W, cam.y + H * Math.random(),
       0, -0.6 - Math.random() * 0.5, 2500, 1.5 + Math.random() * 1.5, '#00e5b0');
-  } else if (currentChar === 0 && Math.random() < 0.03 * ambP) {
+  } else if (currentChar === 0 && !WINTER_MODE && Math.random() < 0.03 * ambP) {
     // city dust
     spawnParticle(cam.x + Math.random() * W, groundY() + 6,
       0.3 + Math.random() * 0.3, -0.1, 3000, 2, 'rgba(200,200,200,0.4)');
@@ -1019,6 +1162,14 @@ function generateCityDecorations() {
     else if (r < 0.56) decs.push({ type: 'manhole', x: x + 40, bandOff: bandOff(), w: 26, h: 12 });
     else if (r < 0.82) decs.push({ type: 'roadpatch', x: x + 20, bandOff: bandOff(), w: 40 + Math.random() * 30, h: 8 });
   }
+  // Winter: snowmen on the kerb and drifted snow on the asphalt
+  if (WINTER_MODE) {
+    for (let x = 100; x < 4900; x += 160 + Math.random() * 120) {
+      const r = Math.random();
+      if (r < 0.30) decs.push({ type: 'snowman', x, bandOff: 0.15 + Math.random() * 0.5, w: 22, h: 36 });
+      else if (r < 0.78) decs.push({ type: 'snowpatch', x: x + 40, bandOff: bandOff(), w: 44 + Math.random() * 34, h: 10 });
+    }
+  }
   return decs;
 }
 
@@ -1095,6 +1246,35 @@ function generateForestDecorations() {
     else if (r < 0.93) decs.push({ type: 'stump', x: gx + 25, bandOff: bandOff(), w: 18, h: 14 });
     else if (r < 0.97) decs.push({ type: 'log', x: gx + 5, bandOff: bandOff(), w: 52, h: 14 });
   }
+  // Decorated Christmas trees scattered through the forest (kept mid-band so
+  // they never dominate the foreground the way the tall trees can)
+  for (let cx = 300; cx < 4700; cx += 550 + Math.random() * 500) {
+    const th = 68 + Math.random() * 42;
+    const d = { type: 'xmastree', x: cx, w: Math.round(th * 0.62), h: th,
+                bandOff: 0.12 + Math.random() * 0.45 };
+    decs.push(d);
+  }
+  // Christmas bake left in the forest: plates with two bejglis. The variants
+  // alternate (plain / snail-shaped csiga-bejgli) so both always appear; sizes,
+  // depths and spacing stay irregular like the rest of the scenery.
+  let bejgliIdx = 0;
+  for (let bx = 240 + Math.random() * 120; bx < 4700; bx += 560 + Math.random() * 560) {
+    const bw = Math.round(56 + Math.random() * 28);
+    decs.push({
+      type: (bejgliIdx++ % 2 === 0) ? 'csigabejgli' : 'bejgli',
+      x: bx, bandOff: 0.12 + Math.random() * 0.55, w: bw, h: Math.round(bw * 0.36)
+    });
+  }
+  // Winter: snowmen in the clearings and drifted snow under the trees
+  if (WINTER_MODE) {
+    for (let x = 120; x < 4800; x += 140 + Math.random() * 110) {
+      const r = Math.random();
+      if (r < 0.32) decs.push({ type: 'snowman', x, bandOff: 0.15 + Math.random() * 0.5, w: 22, h: 36 });
+      // Winter: drifted snow under the trees (more patches, a bit wider, so the
+      // forest floor reads snowier on top of the snow-dusted ground tint)
+      else if (r < 0.88) decs.push({ type: 'snowpatch', x: x + 30, bandOff: bandOff(), w: 50 + Math.random() * 40, h: 11 });
+    }
+  }
   return decs;
 }
 
@@ -1133,6 +1313,14 @@ function generateResidentialDecorations() {
     else if (r < 0.72) decs.push({ type: 'streetlamp', x: x + 10, bandOff: 0.04 + Math.random() * 0.12, w: 8, h: 52 });
     else if (r < 0.80) decs.push({ type: 'bike', x: x + 30, bandOff: bandOff(), w: 42, h: 26 });
     else if (r < 0.88) decs.push({ type: 'gnome', x: x + 50, bandOff: bandOff(), w: 12, h: 20 });
+  }
+  // Winter: snowmen in the front gardens and drifted snow on the verges
+  if (WINTER_MODE) {
+    for (let x = 110; x < 4800; x += 150 + Math.random() * 110) {
+      const r = Math.random();
+      if (r < 0.30) decs.push({ type: 'snowman', x, bandOff: 0.15 + Math.random() * 0.5, w: 22, h: 36 });
+      else if (r < 0.78) decs.push({ type: 'snowpatch', x: x + 35, bandOff: bandOff(), w: 44 + Math.random() * 34, h: 10 });
+    }
   }
   return decs;
 }
@@ -1211,6 +1399,12 @@ function generateSwissDecorations() {
     if (r < 0.40) decs.push({ type: 'snowpatch', x, bandOff: bandOff(), w: 44 + Math.random() * 34, h: 10 });
     else if (r < 0.62) decs.push({ type: 'flatstone', x: x + 40, bandOff: bandOff(), w: 24, h: 9 });
   }
+  // Decorated Christmas trees standing among the alpine pines
+  for (let cx = 250; cx < 4700; cx += 600 + Math.random() * 500) {
+    const th = 52 + Math.random() * 34;
+    decs.push({ type: 'xmastree', x: cx, w: Math.round(th * 0.62), h: th,
+                bandOff: 0.10 + Math.random() * 0.5 });
+  }
   return decs;
 }
 
@@ -1242,6 +1436,41 @@ function generateServerDecorations() {
   return decs;
 }
 
+// Winter outdoor half of the split (indoor/outdoor) scenes: snow-dusted pines,
+// snowmen, drifts and half-buried rocks between the level start and the
+// building entrance. Used by recalcLevels for Gyurka's factory and Sanyi's
+// data centre when WINTER_MODE is on.
+function generateWinterOutdoorDecorations() {
+  const decs = [];
+  const gy = groundY();
+  // Snowy pines of varied size and tone, planted anywhere in the walk band
+  for (let x = 150; x < SPLIT_X - 250; x += 160 + Math.random() * 120) {
+    const ph = 46 + Math.random() * 46;
+    const pw = Math.round(ph * (0.52 + Math.random() * 0.2));
+    const nearHorizon = Math.random() < 0.3;
+    const bo = 0.06 + Math.random() * 0.84;
+    const d = { type: 'pine', x, w: pw, h: ph,
+                color: `hsl(${115 + Math.random() * 30}, ${35 + Math.random() * 20}%, ${15 + Math.random() * 12}%)`,
+                trunk: '#4a2f00' };
+    if (nearHorizon) d.y = gy - ph; else d.bandOff = bo;
+    decs.push(d);
+  }
+  // Snowmen, drifts and half-buried rocks along the snowy lot
+  for (let x = 120; x < SPLIT_X - 150; x += 130 + Math.random() * 100) {
+    const r = Math.random();
+    if (r < 0.32) decs.push({ type: 'snowman', x, bandOff: 0.15 + Math.random() * 0.5, w: 22, h: 36 });
+    else if (r < 0.68) decs.push({ type: 'snowpatch', x: x + 35, bandOff: bandOff(), w: 44 + Math.random() * 34, h: 10 });
+    else if (r < 0.84) decs.push({ type: 'rock', x: x + 60, bandOff: bandOff(), w: 22 + Math.random() * 14, h: 13 });
+  }
+  // A Christmas tree or two waiting by the building entrance
+  for (let cx = SPLIT_X - 520; cx < SPLIT_X - 220; cx += 260) {
+    const th = 56 + Math.random() * 22;
+    decs.push({ type: 'xmastree', x: cx + Math.random() * 60, w: Math.round(th * 0.62), h: th,
+                bandOff: 0.12 + Math.random() * 0.4 });
+  }
+  return decs;
+}
+
 // --- Collision Detection ---
 function aabbCheck(a, b) {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
@@ -1252,16 +1481,154 @@ function aabbCheckExpanded(a, b, expand) {
 }
 
 // --- Drawing Functions ---
+// --- Santa flyby (winter: every scene; outside winter: forest + Switzerland) --
+// At random intervals Santa crosses the sky with his reindeer and sleigh,
+// crying "Ho ho ho!" in a speech bubble. Purely decorative: never blocks
+// anything; one pass lasts ~7s, then the next comes 14-30s later. Split scenes
+// only fly over while the camera shows the outdoor half.
+let santaFly = null;
+let nextSantaAt = 0;
+
+function drawReindeer(g, x, y, facing, phase, lead) {
+  const sw = Math.sin(phase) * 5;
+  // galloping legs
+  g.strokeStyle = '#6b4226';
+  g.lineWidth = 3;
+  g.beginPath();
+  g.moveTo(x - 8, y + 5); g.lineTo(x - 8 + sw, y + 15);
+  g.moveTo(x + 8, y + 5); g.lineTo(x + 8 - sw, y + 15);
+  g.stroke();
+  // body + head
+  g.fillStyle = '#8d5524';
+  rr(x - 15, y - 7, 30, 13, 6);
+  g.beginPath();
+  g.arc(x + facing * 17, y - 9, 6, 0, Math.PI * 2);
+  g.fill();
+  // antlers
+  g.strokeStyle = '#5c3a1a';
+  g.lineWidth = 2;
+  g.beginPath();
+  g.moveTo(x + facing * 15, y - 14); g.lineTo(x + facing * 11, y - 23);
+  g.moveTo(x + facing * 12, y - 19); g.lineTo(x + facing * 6, y - 21);
+  g.moveTo(x + facing * 19, y - 14); g.lineTo(x + facing * 23, y - 23);
+  g.moveTo(x + facing * 21, y - 19); g.lineTo(x + facing * 27, y - 21);
+  g.stroke();
+  // glowing red nose on the lead reindeer (Rudolph!)
+  if (lead) {
+    g.fillStyle = '#e94560';
+    g.beginPath();
+    g.arc(x + facing * 23, y - 8, 3, 0, Math.PI * 2);
+    g.fill();
+  }
+}
+
+function drawSleighTeam(g, cx, cy, facing, phase) {
+  // harness lines from sleigh to the reindeer pair
+  g.strokeStyle = 'rgba(90,60,30,0.8)';
+  g.lineWidth = 1.5;
+  g.beginPath();
+  g.moveTo(cx + facing * 20, cy - 2);
+  g.lineTo(cx + facing * 78, cy - 4);
+  g.moveTo(cx + facing * 20, cy + 2);
+  g.lineTo(cx + facing * 78, cy);
+  g.stroke();
+  // two reindeer ahead (the lead one has the red nose)
+  drawReindeer(g, cx + facing * 62, cy - 4, facing, phase, false);
+  drawReindeer(g, cx + facing * 96, cy - 2, facing, phase + 0.7, true);
+  // sleigh body
+  g.fillStyle = '#c0392b';
+  g.beginPath();
+  g.moveTo(cx - 24, cy - 14);
+  g.quadraticCurveTo(cx - 28, cy + 6, cx - 16, cy + 9);
+  g.lineTo(cx + 14, cy + 9);
+  g.quadraticCurveTo(cx + 26, cy + 6, cx + 26, cy - 16);
+  g.quadraticCurveTo(cx + 18, cy - 4, cx + 8, cy - 4);
+  g.lineTo(cx - 14, cy - 4);
+  g.closePath();
+  g.fill();
+  // golden runner
+  g.strokeStyle = '#f6b93b';
+  g.lineWidth = 3;
+  g.beginPath();
+  g.moveTo(cx - 22, cy + 13);
+  g.quadraticCurveTo(cx, cy + 18, cx + 24, cy + 11);
+  g.stroke();
+  // gift sack behind Santa
+  g.fillStyle = '#b33939';
+  g.beginPath();
+  g.arc(cx - 17, cy - 12, 8, 0, Math.PI * 2);
+  g.fill();
+  // Santa: red suit, black belt, fair skin, classic hat with trim + pompom
+  g.fillStyle = '#d63031';
+  rr(cx - 8, cy - 26, 15, 18, 5);
+  g.fillStyle = '#222';
+  g.fillRect(cx - 8, cy - 15, 15, 3);
+  g.fillStyle = '#f5cba7';
+  g.beginPath();
+  g.arc(cx, cy - 31, 6, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = '#d63031';
+  g.beginPath();
+  g.moveTo(cx - 6, cy - 34);
+  g.lineTo(cx + 1, cy - 45);
+  g.lineTo(cx + 6, cy - 33);
+  g.closePath();
+  g.fill();
+  g.fillStyle = '#ffffff';
+  rr(cx - 7, cy - 35, 14, 4, 2);
+  g.beginPath();
+  g.arc(cx + 2, cy - 44, 3, 0, Math.PI * 2);
+  g.fill();
+}
+
+function drawSantaFlyby(charIdx, cam) {
+  // Winter: Santa visits every scene. Outside winter he only visits the forest
+  // and Switzerland. Split scenes only fly while the camera shows the outdoor half.
+  if (!WINTER_MODE && charIdx !== 1 && charIdx !== 4) return;
+  if (isSplitScene(charIdx) && !camOutdoors(cam)) return;
+  const now = globalClock; // module-level clock (state is per-character and not in scope here)
+  if (!santaFly) {
+    if (nextSantaAt <= 0) nextSantaAt = now + 5000 + Math.random() * 10000;
+    if (now < nextSantaAt) return;
+    santaFly = {
+      start: now, dur: 7000,
+      dir: Math.random() < 0.5 ? 1 : -1,
+      baseY: H * (0.10 + Math.random() * 0.13)
+    };
+  }
+  const t = (now - santaFly.start) / santaFly.dur;
+  if (t >= 1) {
+    santaFly = null;
+    nextSantaAt = now + 14000 + Math.random() * 16000;
+    return;
+  }
+  const span = W + 560;
+  const cx = santaFly.dir > 0 ? -280 + span * t : W + 280 - span * t;
+  const cy = santaFly.baseY + Math.sin(t * Math.PI * 3) * 14;
+  drawSleighTeam(ctx, cx, cy, santaFly.dir, now * 0.012);
+  // "Ho ho ho!" bubbles: two passes during the flight, fading at the edges
+  const in1 = t > 0.10 && t < 0.42;
+  const in2 = t > 0.55 && t < 0.88;
+  if (in1 || in2) {
+    const local = in1 ? (t - 0.10) / 0.32 : (t - 0.55) / 0.33;
+    const alpha = Math.min(1, local / 0.15, (1 - local) / 0.15);
+    drawEndBubble(ctx, cx, cy - 52, 'Ho ho ho!', alpha);
+  }
+}
+
 function drawBackground(charIdx, cam) {
+  // Winter split scenes (factory / data centre): outdoor snowy half + indoor half
+  if (isSplitScene(charIdx)) { drawSplitBG(charIdx, cam); return; }
   const lvl = LEVELS[charIdx];
   const bg = lvl.bgColors;
   // Horizon shifts with the camera; fills are extended so panning never reveals voids
   const hor = groundY() - cam.y;
   // Sky: rich multi-stop gradient — deep zenith, base tone, warm horizon glow
+  const skyCol = WINTER_MODE ? winterSkyHex(bg.sky) : bg.sky;
   const grad = ctx.createLinearGradient(0, -240, 0, hor);
-  grad.addColorStop(0, tint(bg.sky, 0.68));
-  grad.addColorStop(0.55, bg.sky);
-  grad.addColorStop(1, tint(bg.sky, 1.22));
+  grad.addColorStop(0, tint(skyCol, 0.68));
+  grad.addColorStop(0.55, skyCol);
+  grad.addColorStop(1, tint(skyCol, 1.22));
   ctx.fillStyle = grad;
   ctx.fillRect(0, -240, W, hor + 240);
   // Warm sun with a soft halo (outdoor scenes): one consistent light source
@@ -1283,11 +1650,19 @@ function drawBackground(charIdx, cam) {
   haze.addColorStop(1, 'rgba(255,255,255,0.14)');
   ctx.fillStyle = haze;
   ctx.fillRect(0, hor - 110, W, 110);
-  // Ground: vertical gradient, lighter near the horizon, darker toward the viewer
+  // Ground: vertical gradient, lighter near the horizon, darker toward the viewer.
+  // Winter tints: Attis's bright-green lawn becomes icy grey asphalt so it matches
+  // the snowy theme; Pali's forest grass gets a lighter, snow-dusted tone (still
+  // recognisable as grass, just wintry).
+  let groundCol = bg.ground;
+  if (WINTER_MODE) {
+    if (charIdx === 2) groundCol = '#8b98a5';
+    else if (charIdx === 1) groundCol = mixHex(bg.ground, '#eef3f6', 0.38);
+  }
   const ggrad = ctx.createLinearGradient(0, hor, 0, H + 240);
-  ggrad.addColorStop(0, tint(bg.ground, 1.16));
-  ggrad.addColorStop(0.45, bg.ground);
-  ggrad.addColorStop(1, tint(bg.ground, 0.62));
+  ggrad.addColorStop(0, tint(groundCol, 1.16));
+  ggrad.addColorStop(0.45, groundCol);
+  ggrad.addColorStop(1, tint(groundCol, 0.62));
   ctx.fillStyle = ggrad;
   ctx.fillRect(0, hor, W, H + 240 - hor);
   // Ground edge highlight so the walk band reads clearly
@@ -1296,7 +1671,7 @@ function drawBackground(charIdx, cam) {
   // Perspective seams anchored to world X: the ground texture scrolls with the
   // camera instead of sitting static on screen. Light seams on dark ground,
   // dark seams on light ground (sibling-project technique).
-  const gn = parseInt(bg.ground.slice(1), 16);
+  const gn = parseInt(groundCol.slice(1), 16);
   const glum = 0.299 * ((gn >> 16) & 255) + 0.587 * ((gn >> 8) & 255) + 0.114 * (gn & 255);
   ctx.strokeStyle = glum > 128 ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.08)';
   ctx.lineWidth = 2;
@@ -1320,6 +1695,9 @@ function drawBackground(charIdx, cam) {
   else if (charIdx === 3) drawFactoryBG(cam);
   else if (charIdx === 4) drawSwissBG(cam);
   else if (charIdx === 5) drawServerBG(cam);
+  // Santa flyby high in the sky (winter: every scene; outside winter: forest +
+  // Switzerland only), drawn last so mountains/tree lines never cover it
+  drawSantaFlyby(charIdx, cam);
 }
 
 function drawCityBG(cam) {
@@ -1340,6 +1718,12 @@ function drawCityBG(cam) {
     const bx = (i * 250 - cam.x * 0.3) % (W + 500) - 100;
     const bh = 80 + Math.sin(i * 1.7) * 60;
     ctx.fillRect(bx, hor - bh, 125, bh);
+    if (WINTER_MODE) {
+      // Snow cap on the roof
+      ctx.fillStyle = '#f4f8fb';
+      ctx.fillRect(bx - 4, hor - bh - 5, 133, 7);
+      ctx.fillStyle = '#6c7a89';
+    }
   }
   // Road markings — dash phase is anchored to world space (lineDashOffset = cam.x)
   // so the stripes scroll past with the camera instead of sitting static on screen
@@ -1367,7 +1751,7 @@ function drawForestBG(cam) {
     drawTreeVariant(tx, hor - th, tw, th, { variant: bgVariants[i % bgVariants.length], color: '#1a4a1a' });
   }
   // Grass tufts
-  ctx.fillStyle = '#2d8b2d';
+  ctx.fillStyle = WINTER_MODE ? '#dfe9f0' : '#2d8b2d';
   for (let i = 0; i < 50; i++) {
     const gx = (i * 100 - cam.x * 0.8) % W;
     ctx.fillRect(gx, hor, 3, -8);
@@ -1387,6 +1771,12 @@ function drawResidentialBG(cam) {
       ctx.fillRect(bx + 15 + c * 45, hor - 110 + r * 35, 20, 25);
     }
     ctx.fillStyle = '#c4a882';
+    if (WINTER_MODE) {
+      // Snow cap on the roof
+      ctx.fillStyle = '#f4f8fb';
+      ctx.fillRect(bx - 5, hor - 125, 160, 7);
+      ctx.fillStyle = '#c4a882';
+    }
   }
 }
 
@@ -1445,6 +1835,129 @@ function drawServerBG(cam) {
     ctx.fillRect(lx - 20, 6 + cy, 80, H * 0.3);
     ctx.fillStyle = '#4a4a6a';
   }
+}
+
+// Winter split scenes (Gyurka's factory, Sanyi's data centre): the first half
+// of the level is an outdoor lot in the snow, the second half is inside the
+// building. drawBackground routes split scenes here. Depending on where the
+// camera is it paints the outdoor scenery, the indoor scenery, or both with a
+// wall and doorway at the boundary.
+function drawSplitBG(charIdx, cam) {
+  const hor = groundY() - cam.y;
+  const sX = SPLIT_X - cam.x;
+  if (sX >= W) { drawWinterOutdoorBG(charIdx, cam); return; }
+  if (sX <= 0) { drawIndoorBG(charIdx, cam); return; }
+  // Split view: outdoor on the left, indoor on the right, wall between them
+  ctx.save();
+  ctx.beginPath(); ctx.rect(-40, -260, sX + 40, H + 520); ctx.clip();
+  drawWinterOutdoorBG(charIdx, cam);
+  ctx.restore();
+  ctx.save();
+  ctx.beginPath(); ctx.rect(sX, -260, W - sX + 40, H + 520); ctx.clip();
+  drawIndoorBG(charIdx, cam);
+  ctx.restore();
+  drawSplitWall(charIdx, hor, sX);
+}
+
+// Icy winter sky + snow ground + distant snow-capped silhouettes and pines:
+// the outdoor half of a split scene.
+function drawWinterOutdoorBG(charIdx, cam) {
+  const hor = groundY() - cam.y;
+  const sky = '#a9c7de';
+  const grad = ctx.createLinearGradient(0, -240, 0, hor);
+  grad.addColorStop(0, tint(sky, 0.70));
+  grad.addColorStop(0.55, sky);
+  grad.addColorStop(1, tint(sky, 1.25));
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, -240, W, hor + 240);
+  // Pale winter sun with a soft halo
+  const sunX = W * 0.76, sunY = Math.min(H * 0.14, hor - 80);
+  const halo = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, 95);
+  halo.addColorStop(0, 'rgba(255,250,235,0.9)');
+  halo.addColorStop(0.35, 'rgba(255,244,200,0.3)');
+  halo.addColorStop(1, 'rgba(255,244,200,0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(sunX - 95, sunY - 95, 190, 190);
+  ctx.fillStyle = 'rgba(255,252,240,0.9)';
+  ctx.beginPath(); ctx.arc(sunX, sunY, 12, 0, Math.PI * 2); ctx.fill();
+  // Atmospheric haze just above the horizon
+  const haze = ctx.createLinearGradient(0, hor - 110, 0, hor);
+  haze.addColorStop(0, 'rgba(255,255,255,0)');
+  haze.addColorStop(1, 'rgba(255,255,255,0.18)');
+  ctx.fillStyle = haze;
+  ctx.fillRect(0, hor - 110, W, 110);
+  // Snow ground
+  const sg = ctx.createLinearGradient(0, hor, 0, H + 240);
+  sg.addColorStop(0, '#f2f6fa');
+  sg.addColorStop(0.45, '#e9eff5');
+  sg.addColorStop(1, '#c9d6e2');
+  ctx.fillStyle = sg;
+  ctx.fillRect(0, hor, W, H + 240 - hor);
+  ctx.fillStyle = 'rgba(120,150,180,0.35)';
+  ctx.fillRect(0, hor, W, 3);
+  // Distant factory / data-centre silhouettes with snow caps
+  const silCol = charIdx === 3 ? '#6c7a89' : '#3d3d66';
+  for (let i = 0; i < 8; i++) {
+    const bx = (i * 300 - cam.x * 0.25) % (W + 700) - 150;
+    const bh = 70 + Math.sin(i * 1.9) * 45 + (i % 3) * 18;
+    ctx.fillStyle = silCol;
+    ctx.fillRect(bx, hor - bh, 150, bh);
+    ctx.fillStyle = '#f4f8fb';
+    ctx.fillRect(bx - 4, hor - bh - 5, 158, 7);
+  }
+  // Distant snowy pines along the horizon
+  for (let i = 0; i < 14; i++) {
+    const tx = (i * 210 - cam.x * 0.18) % (W + 500) - 120;
+    const th = 55 + (i % 3) * 12;
+    drawTreeVariant(tx, hor - th, Math.round(th * 0.6), th, { variant: 'pine', color: '#274e35' });
+  }
+}
+
+// The normal indoor background (factory ceiling beams / server-room floor and
+// lights) with the original (non-winter) sky and floor tones.
+function drawIndoorBG(charIdx, cam) {
+  const bg = LEVELS[charIdx].bgColors;
+  const hor = groundY() - cam.y;
+  const grad = ctx.createLinearGradient(0, -240, 0, hor);
+  grad.addColorStop(0, tint(bg.sky, 0.68));
+  grad.addColorStop(0.55, bg.sky);
+  grad.addColorStop(1, tint(bg.sky, 1.22));
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, -240, W, hor + 240);
+  const ggrad = ctx.createLinearGradient(0, hor, 0, H + 240);
+  ggrad.addColorStop(0, tint(bg.ground, 1.16));
+  ggrad.addColorStop(0.45, bg.ground);
+  ggrad.addColorStop(1, tint(bg.ground, 0.62));
+  ctx.fillStyle = ggrad;
+  ctx.fillRect(0, hor, W, H + 240 - hor);
+  ctx.fillStyle = 'rgba(0,0,0,0.22)';
+  ctx.fillRect(0, hor, W, 3);
+  const vgrad = ctx.createLinearGradient(0, hor, 0, H);
+  vgrad.addColorStop(0, 'rgba(0,0,0,0)');
+  vgrad.addColorStop(1, 'rgba(0,0,0,0.30)');
+  ctx.fillStyle = vgrad;
+  ctx.fillRect(0, hor, W, H - hor);
+  if (charIdx === 3) drawFactoryBG(cam); else drawServerBG(cam);
+}
+
+// The building wall where the outdoor lot meets the indoor half: a strip from
+// the top of the screen down to the ground line, with a dark doorway opening
+// across the walkable band so the player can see through into the building.
+function drawSplitWall(charIdx, hor, sX) {
+  const wallCol = charIdx === 3 ? '#5a6270' : '#3a3a5c';
+  const wallW = 26;
+  ctx.fillStyle = wallCol;
+  ctx.fillRect(sX - wallW / 2, -240, wallW, hor + 240);
+  // Shaded inner edge for depth
+  ctx.fillStyle = tint(wallCol, 0.72);
+  ctx.fillRect(sX + wallW / 2 - 6, -240, 6, hor + 240);
+  // Doorway: dark opening across the walk band
+  const doorTop = hor + 6;
+  ctx.fillStyle = 'rgba(10,10,18,0.85)';
+  ctx.fillRect(sX - wallW / 2 - 4, doorTop, wallW + 8, H - doorTop);
+  // Snowy lintel above the doorway
+  ctx.fillStyle = '#f4f8fb';
+  ctx.fillRect(sX - wallW / 2 - 7, doorTop - 7, wallW + 14, 7);
 }
 
 // Draw a tree by variant so scenery never looks stamped:
@@ -1511,6 +2024,46 @@ function drawTreeVariant(x, y, w, h, d) {
     ctx.closePath();
     ctx.fill();
   }
+  // Winter: snow settles on the crown (variant-aware so it never floats)
+  if (WINTER_MODE) {
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    if (variant === 'round' || variant === 'bushy') {
+      const cx = x + w / 2;
+      const topY = variant === 'round'
+        ? y + h * 0.38 - Math.min(w * 0.55, h * 0.4) * 1.4
+        : y + h * 0.02;
+      ctx.beginPath();
+      ctx.ellipse(cx, topY + h * 0.045, w * 0.26, h * 0.05, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (variant === 'pine') {
+      // Snow on the tip of every tier
+      for (let i = 0; i < 3; i++) {
+        const tierTop = y + i * h * 0.2;
+        ctx.beginPath();
+        ctx.moveTo(x + w / 2 - w * 0.13, tierTop + h * 0.09);
+        ctx.lineTo(x + w / 2, tierTop);
+        ctx.lineTo(x + w / 2 + w * 0.13, tierTop + h * 0.09);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else if (variant === 'tall') {
+      ctx.beginPath();
+      ctx.moveTo(x + w * 0.36, y + h * 0.24);
+      ctx.lineTo(x + w / 2, y);
+      ctx.lineTo(x + w * 0.64, y + h * 0.24);
+      ctx.lineTo(x + w / 2, y + h * 0.13);
+      ctx.closePath();
+      ctx.fill();
+    } else { // classic
+      ctx.beginPath();
+      ctx.moveTo(x + w * 0.24, y + h * 0.22);
+      ctx.lineTo(x + w / 2, y);
+      ctx.lineTo(x + w * 0.76, y + h * 0.22);
+      ctx.lineTo(x + w / 2, y + h * 0.12);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
 }
 
 // Ground-contact baseline (world Y) used for depth sorting: band items sit on
@@ -1523,6 +2076,70 @@ function decoBaseY(d) {
 
 // Draw every decoration of the current character (kept for compatibility; the
 // render pass now calls drawDecoration directly so it can depth-sort).
+// --- Bejgli (Hungarian Christmas bake) decorations for Pali's forest --------
+// A bejgli is a sweet rolled pastry: yeast dough rolled around walnut or
+// poppy-seed filling, baked golden brown, sliced to show the filling spiral.
+// These decorations put two bejglis on one plate. The 'csigabejgli' variant
+// shapes the rolls a bit like snails (csiga): a stronger spiral on the cut end
+// plus a tiny head with two antennae peeking out of the left roll.
+function drawBejgliPlateD(g, cx, baseY, rx) {
+  // White oval plate with a rim line
+  g.fillStyle = '#f7f3ea';
+  g.beginPath(); g.ellipse(cx, baseY, rx, rx * 0.22, 0, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = 'rgba(160,150,130,0.55)'; g.lineWidth = 1;
+  g.beginPath(); g.ellipse(cx, baseY, rx * 0.8, rx * 0.15, 0, 0, Math.PI * 2); g.stroke();
+}
+
+function drawBejgliRollD(g, x, y, w, h, csiga) {
+  // Golden-brown cylindrical roll lying horizontally, cut end showing the spiral
+  const grad = g.createLinearGradient(0, y, 0, y + h);
+  grad.addColorStop(0, '#e0a552');
+  grad.addColorStop(0.55, '#c67f33');
+  grad.addColorStop(1, '#9a5f22');
+  g.fillStyle = grad;
+  g.beginPath();
+  if (g.roundRect) g.roundRect(x, y, w, h, h / 2); else g.rect(x, y, w, h);
+  g.fill();
+  // Lighter glazed sheen along the top crust
+  g.fillStyle = 'rgba(255,235,200,0.35)';
+  g.beginPath();
+  if (g.roundRect) g.roundRect(x + 3, y + 1.5, w - 6, h * 0.3, h * 0.15); else g.rect(x + 3, y + 1.5, w - 6, h * 0.3);
+  g.fill();
+  // Tiny snail head peeking from the left end (csiga variant only)
+  if (csiga) {
+    g.fillStyle = '#d9b98c';
+    g.beginPath(); g.ellipse(x - 2, y + h * 0.55, h * 0.32, h * 0.28, 0, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#d9b98c'; g.lineWidth = 1.2;
+    g.beginPath(); g.moveTo(x - 3, y + h * 0.35); g.lineTo(x - 5.5, y + h * 0.08); g.stroke();
+    g.beginPath(); g.moveTo(x - 0.5, y + h * 0.35); g.lineTo(x + 1.5, y + h * 0.05); g.stroke();
+    g.fillStyle = '#8a5a20';
+    g.beginPath(); g.arc(x - 5.5, y + h * 0.08, 1.2, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.arc(x + 1.5, y + h * 0.05, 1.2, 0, Math.PI * 2); g.fill();
+  }
+  // Cut end: dough-coloured disc with the dark filling spiral
+  const ex = x + w - h * 0.42, ey = y + h / 2;
+  g.fillStyle = '#e9c98f';
+  g.beginPath(); g.ellipse(ex, ey, h * 0.42, h * 0.46, 0, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = csiga ? '#4a2c14' : '#5b3a1e';
+  g.lineWidth = Math.max(1, h * 0.13);
+  const total = Math.PI * 2 * (csiga ? 2.6 : 1.7);
+  g.beginPath();
+  for (let a = 0; a <= total; a += 0.22) {
+    const sr = h * 0.38 * (1 - a / total);
+    const px = ex + Math.cos(a) * sr;
+    const py = ey + Math.sin(a) * sr * 1.05;
+    if (a === 0) g.moveTo(px, py); else g.lineTo(px, py);
+  }
+  g.stroke();
+  // Powdered-sugar dusting on top
+  g.fillStyle = 'rgba(255,255,255,0.85)';
+  for (let i = 0; i < 5; i++) {
+    g.beginPath();
+    g.arc(x + w * (0.14 + i * 0.16), y + h * (0.22 + (i % 2) * 0.22), 0.9, 0, Math.PI * 2);
+    g.fill();
+  }
+}
+
 function drawDecorations(charIdx, cam) {
   const state = charGameStates[currentChar];
   for (const d of state.decorations) drawDecoration(d, cam);
@@ -1557,6 +2174,11 @@ function drawDecoration(d, cam) {
       for (let r = 0; r < Math.floor(d.h / 40); r++)
         for (let c = 0; c < Math.floor(d.w / 30); c++)
           ctx.fillRect(sx + 10 + c * 30, sy + 10 + r * 40, 15, 20);
+      if (WINTER_MODE) {
+        // Snow cap on the flat roof
+        ctx.fillStyle = '#f4f8fb';
+        rr(sx - 5, sy - 6, d.w + 10, 9, 4);
+      }
     } else if (d.type === 'streetlight') {
       ctx.fillStyle = '#333';
       ctx.fillRect(sx, sy, d.w, d.h);
@@ -1586,6 +2208,17 @@ function drawDecoration(d, cam) {
       ctx.fillRect(sx, sy, d.w, d.h);
       ctx.fillStyle = '#8B4513';
       ctx.beginPath(); ctx.moveTo(sx - 10, sy); ctx.lineTo(sx + d.w/2, sy - 30); ctx.lineTo(sx + d.w + 10, sy); ctx.fill();
+      if (WINTER_MODE) {
+        // Snow settled along the roof slopes
+        ctx.strokeStyle = '#f4f8fb';
+        ctx.lineWidth = 7;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(sx - 7, sy - 2);
+        ctx.lineTo(sx + d.w / 2, sy - 29);
+        ctx.lineTo(sx + d.w + 7, sy - 2);
+        ctx.stroke();
+      }
       ctx.fillStyle = '#5c2d0e';
       ctx.fillRect(sx + d.w/2 - 15, sy + d.h - 50, 30, 50);
     } else if (d.type === 'fence') {
@@ -1616,6 +2249,11 @@ function drawDecoration(d, cam) {
       ctx.beginPath(); ctx.moveTo(sx, sy + d.h); ctx.lineTo(sx + d.w/2, sy); ctx.lineTo(sx + d.w, sy + d.h); ctx.fill();
       ctx.fillStyle = '#fff';
       ctx.beginPath(); ctx.moveTo(sx + d.w/2 - 30, sy + 40); ctx.lineTo(sx + d.w/2, sy); ctx.lineTo(sx + d.w/2 + 30, sy + 40); ctx.fill();
+    } else if (d.type === 'xmastree') {
+      // Decorated Christmas tree (shared with the Trabant pub end scene):
+      // layered gradient tiers, twinkling ornaments, star + a little gift at the base
+      drawChristmasTree(ctx, sx + d.w / 2, sy + d.h, d.h, globalClock);
+      drawGiftBox(ctx, sx + d.w * 0.72, sy + d.h - 13, 13, 11, '#e94560', '#ffd700');
     } else if (d.type === 'pine') {
       ctx.fillStyle = d.trunk || '#4a2f00';
       ctx.fillRect(sx + d.w/2 - 4, sy + d.h * 0.62, 8, d.h * 0.38);
@@ -1960,6 +2598,14 @@ function drawDecoration(d, cam) {
     } else if (d.type === 'floormark') {
       ctx.fillStyle = 'rgba(241,196,15,0.55)';
       ctx.fillRect(sx, sy, d.w, d.h);
+    } else if (d.type === 'bejgli' || d.type === 'csigabejgli') {
+      const csiga = d.type === 'csigabejgli';
+      const plateY = sy + d.h - 3;
+      drawBejgliPlateD(ctx, sx + d.w / 2, plateY, d.w / 2 - 2);
+      // Two rolls on the plate: one resting behind (higher), one in front (lower)
+      const rw = d.w * 0.6, rh = d.h * 0.4;
+      drawBejgliRollD(ctx, sx + 3, sy + 1, rw, rh, csiga);
+      drawBejgliRollD(ctx, sx + d.w * 0.32, sy + d.h * 0.38, rw, rh, csiga);
     }
     ctx.restore();
 }
@@ -2097,6 +2743,13 @@ function drawPlayer(charIdx, cam, time) {
     moving: p.moving, running: p.running, time: time
   };
 
+  // Winter gear (coat + beanie + scarf + mittens) rides along with every body
+  // pass so it rotates/blinks together with the player
+  const gearOpts = WINTER_MODE ? {
+    female: false, walkPhase: p.walkPhase, moving: p.moving,
+    seed: charIdx * 0.173 + 0.09, coat: true
+  } : null;
+
   if (p.dying) {
     // Spinning/dying animation (transform comes from the active skin)
     const d = skin.animateDeath({ kind: 'player', timer: p.dieTimer });
@@ -2107,6 +2760,7 @@ function drawPlayer(charIdx, cam, time) {
     if (d.scale !== 1) ctx.scale(d.scale, d.scale);
     ctx.translate(-(sx + p.w/2), -(sy + p.h/2));
     skin.drawCharacter(ctx, bodyOpts);
+    if (gearOpts) drawWinterGear(sx, sy, p.w, p.h, gearOpts);
     ctx.restore();
     return;
   }
@@ -2131,9 +2785,11 @@ function drawPlayer(charIdx, cam, time) {
     ctx.rotate(dg.lean);
     ctx.translate(-(sx + p.w / 2), -(sy + p.h / 2));
     skin.drawCharacter(ctx, bodyOpts);
+    if (gearOpts) drawWinterGear(sx, sy, p.w, p.h, gearOpts);
     ctx.restore();
   } else {
     skin.drawCharacter(ctx, bodyOpts);
+    if (gearOpts) drawWinterGear(sx, sy, p.w, p.h, gearOpts);
   }
 
   // Invincibility shield
@@ -2161,6 +2817,15 @@ function shade(hex, f) {
 // Like shade(), but f > 1 lightens toward white with clamping (shade() would
 // emit invalid rgb() values above 255). Handles #rgb and #rrggbb. Used for the
 // richer background and scenery tones.
+// Blend a sky colour toward a pale icy blue so winter skies read cold
+// (returns a hex string so tint() keeps working on it)
+function winterSkyHex(hex) {
+  const a = parseInt(hex.slice(1), 16);
+  const mix = (v, t) => Math.round(v * 0.55 + t * 0.45);
+  const r = mix((a >> 16) & 255, 205), g = mix((a >> 8) & 255, 224), b = mix(a & 255, 238);
+  return '#' + ((r << 16) | (g << 8) | b).toString(16).padStart(6, '0');
+}
+
 function tint(hex, f) {
   let h = hex.slice(1);
   if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
@@ -2170,6 +2835,17 @@ function tint(hex, f) {
     r += (255 - r) * (f - 1); g += (255 - g) * (f - 1); b += (255 - b) * (f - 1);
   } else { r *= f; g *= f; b *= f; }
   return 'rgb(' + Math.round(r) + ',' + Math.round(g) + ',' + Math.round(b) + ')';
+}
+
+// Blend two hex colours: t = 0 returns a, t = 1 returns b. Used for the winter
+// ground tints (e.g. snow-dusted grass in Pali's forest).
+function mixHex(a, b, t) {
+  const parse = h => { h = h.slice(1); if (h.length === 3) h = h[0]+h[0]+h[1]+h[1]+h[2]+h[2]; return parseInt(h, 16); };
+  const na = parse(a), nb = parse(b);
+  const r = Math.round(((na >> 16) & 255) * (1 - t) + ((nb >> 16) & 255) * t);
+  const g = Math.round(((na >> 8) & 255) * (1 - t) + ((nb >> 8) & 255) * t);
+  const bl = Math.round((na & 255) * (1 - t) + (nb & 255) * t);
+  return '#' + ((r << 16) | (g << 8) | bl).toString(16).padStart(6, '0');
 }
 
 // Soft grounding shadow: a radial-gradient blob squashed into an ellipse.
@@ -2558,6 +3234,20 @@ const RectangleSkin = {
       g.font = '10px monospace';
       g.textAlign = 'center';
       g.fillText(o.bits || '01', sx, sy + 3);
+    } else if (o.type === 'snowball') {
+      // Snowball: shaded white ball with a rim and a sparkle highlight
+      const r = 7;
+      const sg = g.createRadialGradient(sx - 2, sy - 2, 1, sx, sy, r + 2);
+      sg.addColorStop(0, '#ffffff');
+      sg.addColorStop(0.65, '#f0f6fa');
+      sg.addColorStop(1, '#c7d5df');
+      g.fillStyle = sg;
+      g.beginPath(); g.arc(sx, sy, r, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = 'rgba(150,170,185,0.7)'; g.lineWidth = 1;
+      g.beginPath(); g.arc(sx, sy, r, 0, Math.PI * 2); g.stroke();
+      g.fillStyle = 'rgba(255,255,255,0.95)';
+      g.beginPath(); g.arc(sx - 2.5, sy - 2.5, 1.6, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.arc(sx + 3, sy + 2, 1.1, 0, Math.PI * 2); g.fill();
     }
     g.restore();
   }
@@ -3442,6 +4132,104 @@ function drawSkinToast() {
   ctx.restore();
 }
 
+// --- Winter gear overlay (skin-independent) --------------------------------
+// Drawn on top of whatever skin rendered the body, so it works with all three
+// themes at runtime and the engine stays unaware of the drawing details.
+// Male / generic: beanie + scarf + mittens. Bikini women keep the bikini
+// visible: beanie + mittens + a short shoulder capelet instead of a scarf.
+const WINTER_HAT_COLS = ['#c0392b', '#27ae60', '#2980b9', '#8e44ad', '#d35400'];
+const WINTER_SCARF_COLS = ['#f5f6fa', '#fbc531', '#e84393', '#00a8ff', '#7ed6df'];
+const WINTER_COAT_COLS = ['#8e3b2f', '#2c5f8a', '#3d6b35', '#6d4c8d', '#4a5568'];
+function drawWinterGear(sx, sy, w, h, o) {
+  o = o || {};
+  const cx = sx + w / 2;
+  const seed = Math.abs(Math.floor((o.seed || 0) * 100));
+  const hatCol = WINTER_HAT_COLS[seed % WINTER_HAT_COLS.length];
+  const scarfCol = WINTER_SCARF_COLS[(seed + 2) % WINTER_SCARF_COLS.length];
+  const female = !!o.female;
+  const swing = o.moving ? Math.sin(o.walkPhase || 0) * w * 0.09 : 0;
+  // The head sits at the top of the box in every skin/build, so the beanie
+  // anchors to the box top and reads correctly on all three themes
+  const headTop = sy + h * 0.01;
+  const headR = Math.max(w * 0.26, h * 0.10);
+  // Beanie: dome + lighter brim band + white pompom
+  ctx.fillStyle = hatCol;
+  ctx.beginPath();
+  ctx.arc(cx, headTop + h * 0.095, headR, Math.PI, 0);
+  ctx.fill();
+  ctx.fillStyle = tint(hatCol, 1.3);
+  rr(cx - headR, headTop + h * 0.062, headR * 2, h * 0.038, 3);
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(cx, headTop + h * 0.012, Math.max(2.5, w * 0.07), 0, Math.PI * 2);
+  ctx.fill();
+  if (o.coat && !female) {
+    // Winter coat: flared body, sleeves down to the mittens, zipper + buttons
+    const coatCol = WINTER_COAT_COLS[(seed + 4) % WINTER_COAT_COLS.length];
+    const shY = sy + h * 0.27;
+    const hemY = sy + h * 0.72;
+    const handY = sy + h * 0.56;
+    ctx.strokeStyle = shade(coatCol, 0.85);
+    ctx.lineWidth = Math.max(4, w * 0.16);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx - w * 0.26, shY + h * 0.05);
+    ctx.lineTo(cx - w * 0.40 - swing, handY);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx + w * 0.26, shY + h * 0.05);
+    ctx.lineTo(cx + w * 0.40 + swing, handY);
+    ctx.stroke();
+    ctx.fillStyle = coatCol;
+    ctx.beginPath();
+    ctx.moveTo(cx - w * 0.30, shY);
+    ctx.quadraticCurveTo(cx - w * 0.34, (shY + hemY) / 2, cx - w * 0.40, hemY);
+    ctx.quadraticCurveTo(cx, hemY + h * 0.05, cx + w * 0.40, hemY);
+    ctx.quadraticCurveTo(cx + w * 0.34, (shY + hemY) / 2, cx + w * 0.30, shY);
+    ctx.quadraticCurveTo(cx, shY - h * 0.035, cx - w * 0.30, shY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = tint(coatCol, 0.55);
+    ctx.lineWidth = Math.max(1.5, w * 0.035);
+    ctx.beginPath();
+    ctx.moveTo(cx, shY + h * 0.03);
+    ctx.lineTo(cx, hemY - h * 0.015);
+    ctx.stroke();
+    ctx.fillStyle = tint(coatCol, 1.6);
+    for (let b = 0; b < 3; b++) {
+      ctx.beginPath();
+      ctx.arc(cx + w * 0.055, shY + h * (0.12 + b * 0.14), Math.max(1.5, w * 0.028), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  if (female) {
+    // Short shoulder capelet: ends above the bikini top so the bikini stays visible
+    const capY = sy + h * 0.235;
+    ctx.fillStyle = tint(hatCol, 0.82);
+    ctx.beginPath();
+    ctx.moveTo(cx - w * 0.44, capY + h * 0.085);
+    ctx.quadraticCurveTo(cx, capY - h * 0.05, cx + w * 0.44, capY + h * 0.085);
+    ctx.quadraticCurveTo(cx, capY + h * 0.045, cx - w * 0.44, capY + h * 0.085);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(cx, capY - h * 0.005, Math.max(2, w * 0.05), 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Scarf: band at the neck + a tail hanging down the front
+    const neckY = sy + h * 0.25;
+    ctx.fillStyle = scarfCol;
+    rr(cx - w * 0.30, neckY, w * 0.60, h * 0.055, 4);
+    ctx.fillStyle = tint(scarfCol, 0.8);
+    rr(cx + w * 0.08, neckY + h * 0.035, w * 0.15, h * 0.17, 4);
+  }
+  // Mittens at the approximate hand positions, swinging with the walk cycle
+  const handY = sy + h * 0.52;
+  ctx.fillStyle = female ? tint(hatCol, 1.1) : scarfCol;
+  rr(cx - w * 0.47 - swing, handY, w * 0.14, h * 0.08, 4);
+  rr(cx + w * 0.33 + swing, handY, w * 0.14, h * 0.08, 4);
+}
+
 // --- Engine-side adapters: engine state -> skin options ----------------------
 // These thin wrappers keep existing call sites working; all rendering happens
 // inside the active skin.
@@ -3462,6 +4250,15 @@ function drawCharBody(sx, sy, w, h, c, anim) {
     hairLen: anim.hairLen || 0,
     hat: pal_hat
   });
+  if (WINTER_MODE && !anim.noWinter) {
+    drawWinterGear(sx, sy, w, h, {
+      female: anim.build === 'female',
+      walkPhase: anim.walkPhase || 0,
+      moving: !!anim.moving,
+      seed: anim.gearSeed || 0,
+      coat: !!anim.coat
+    });
+  }
 }
 
 function drawEnemy(charIdx, cam, enemy, time) {
@@ -3496,6 +4293,14 @@ function drawEnemy(charIdx, cam, enemy, time) {
     type: enemy.type, seed: enemy.seed || 0,
     walkPhase: enemy.walkPhase || 0, facing: enemy.facing || 1, time: time
   });
+  if (WINTER_MODE && enemyWearsGear(enemy.type, enemy.seed)) {
+    drawWinterGear(sx, sy, enemy.w, enemy.h, {
+      female: enemy.type === 'bikini',
+      walkPhase: enemy.walkPhase || 0,
+      moving: true,
+      seed: enemy.seed || 0
+    });
+  }
 
   if (enemy.dying) ctx.restore();
   if (enemy.dying && enemy.launched && enemy.scream) {
@@ -4606,13 +5411,13 @@ function allyShoot(state, charIdx, g) {
   }
   const dx = tx - cx, dy = ty - cy;
   const d = Math.sqrt(dx * dx + dy * dy) || 1;
-  const c = CHARACTERS[charIdx] || CHARACTERS[0];
+  const wtype = activeWeaponType(charIdx);
   state.projectiles.push({
     x: cx, y: cy,
     vx: (dx / d) * 8, vy: (dy / d) * 8,
     w: 12, h: 12,
-    type: c.weapon,
-    bits: c.weapon === 'binary' ? (Math.random() > 0.5 ? '10' : '01') : null,
+    type: wtype,
+    bits: wtype === 'binary' ? (Math.random() > 0.5 ? '10' : '01') : null,
     ally: true, allyBoost: boosted, hitSet: []
   });
   g.lastShot = state.clock;
@@ -4820,7 +5625,7 @@ function updateProjectiles(state, dt) {
       }
       const dist = Math.sqrt(dx * dx + dy * dy) || 1;
       const speed = 8;
-      const c = CHARACTERS[currentChar];
+      const wtype = activeWeaponType(currentChar);
       const ps = p.powerShotUntil > state.clock ? 20 : (p.pierceUntil > state.clock ? 18 : 12);
       const fireOne = (fx, fy, ox, oy) => {
         const fl = Math.sqrt(fx * fx + fy * fy) || 1;
@@ -4830,8 +5635,8 @@ function updateProjectiles(state, dt) {
           vx: (fx / fl) * speed,
           vy: (fy / fl) * speed,
           w: ps, h: ps,
-          type: c.weapon,
-          bits: c.weapon === 'binary' ? (Math.random() > 0.5 ? '10' : '01') : null,
+          type: wtype,
+          bits: wtype === 'binary' ? (Math.random() > 0.5 ? '10' : '01') : null,
           pierce: p.pierceUntil > state.clock,
           hitSet: []
         });
@@ -5107,6 +5912,7 @@ function switchCharacter(idx) {
   updateHeartsDisplay();
   updateComboDisplay();
   updateRelicDisplay();
+  updateWeaponBtn();
   startHints();
   playMusicForChar(idx); // each stage carries its own tune
 }
@@ -5370,10 +6176,18 @@ function setupInput() {
     }
     // Arcade continue: Enter or Space resumes after GAME OVER
     if (gameState === 'gameover' && (e.code === 'Enter' || e.code === 'Space')) continueGame();
-    // Secret cheat: typing "end" on the intro screen jumps to the end sequence
+    // Secret cheats on the intro screen: typing "end" jumps to the end
+    // sequence; typing "winter" toggles the winter theme on/off for testing.
     if (gameState === 'intro' && e.key && e.key.length === 1) {
-      cheatBuffer = (cheatBuffer + e.key.toLowerCase()).slice(-3);
+      cheatBuffer = (cheatBuffer + e.key.toLowerCase()).slice(-6);
       if (cheatBuffer === 'end') { cheatBuffer = ''; startEndGame(); }
+      else if (cheatBuffer === 'winter') {
+        cheatBuffer = '';
+        WINTER_MODE = !WINTER_MODE;
+        recalcLevels(); // regenerate decorations for the newly selected theme
+        updateWinterUI(); // snow caps on/off; the menu snow overlay restarts itself
+        updateWeaponBtn(); // swap-weapon button appears/disappears with the theme
+      }
     }
     e.preventDefault();
   });
@@ -5495,6 +6309,22 @@ function setupInput() {
     };
     allyBtn.addEventListener('touchstart', pressAlly);
     allyBtn.addEventListener('mousedown', pressAlly);
+  }
+
+  // Weapon swap button (winter only): flips the active character between
+  // snowballs and their signature weapon. The icon always previews the weapon
+  // you would switch to. preventDefault on touchstart suppresses the emulated
+  // mouse event, so one tap flips exactly once.
+  const weaponBtn = document.getElementById('btn-weapon');
+  if (weaponBtn) {
+    const pressWeapon = e => {
+      e.preventDefault();
+      weaponSwapped[currentChar] = !weaponSwapped[currentChar];
+      sfxClick();
+      updateWeaponBtn();
+    };
+    weaponBtn.addEventListener('touchstart', pressWeapon, { passive: false });
+    weaponBtn.addEventListener('mousedown', pressWeapon);
   }
 }
 
@@ -5697,6 +6527,7 @@ function gameLoop(time) {
   const dt = Math.min(time - lastTime, 50);
   lastTime = time;
   globalClock += dt;
+  updateMenuSnow(dt); // menu snowfall overlay (self-gating: winter + menu screens only)
 
   if (gameState === 'gameplay') {
     const state = charGameStates[currentChar];
@@ -5843,6 +6674,14 @@ function drawBossBody(cam, time) {
       walkPhase: boss.walkPhase || 0, facing: bossFacing, time: time
     });
     ctx.shadowBlur = 0;
+    if (WINTER_MODE && enemyWearsGear(boss.type, boss.seed)) {
+      drawWinterGear(bsx, bsy, boss.w, boss.h, {
+        female: boss.type === 'bikini',
+        walkPhase: boss.walkPhase || 0,
+        moving: true,
+        seed: boss.seed || 0
+      });
+    }
     ctx.restore();
   }
 }
@@ -6715,6 +7554,19 @@ function renderPubExterior(time, elapsed) {
   }
   ctx.globalAlpha = 1;
 
+  // Winter: gentle snowfall over the pub street (deterministic flakes driven
+  // by the global clock, so the end scene stays stable under headless stepping)
+  if (WINTER_MODE) {
+    ctx.fillStyle = '#fff';
+    for (let i = 0; i < 36; i++) {
+      const fx = (i * 173.3 + Math.sin(globalClock * 0.0004 + i * 1.7) * 34 + W) % W;
+      const fy = (i * 97.7 + globalClock * (0.02 + (i % 5) * 0.006)) % streetY;
+      ctx.globalAlpha = 0.4 + 0.5 * ((i % 4) / 3);
+      ctx.fillRect(fx, fy, 2.5, 2.5);
+    }
+    ctx.globalAlpha = 1;
+  }
+
   // Moon
   ctx.fillStyle = '#f5f3ce';
   ctx.beginPath(); ctx.arc(W * 0.86, H * 0.16, 24, 0, Math.PI * 2); ctx.fill();
@@ -6751,6 +7603,17 @@ function renderPubExterior(time, elapsed) {
   ctx.lineTo(bx + bw + 14, bTop);
   ctx.closePath();
   ctx.fill();
+  if (WINTER_MODE) {
+    // Snow settled along the pub roof
+    ctx.strokeStyle = '#f4f8fb';
+    ctx.lineWidth = 7;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(bx - 10, bTop - 2);
+    ctx.lineTo(px, bTop - 33);
+    ctx.lineTo(bx + bw + 10, bTop - 2);
+    ctx.stroke();
+  }
 
   // Sign
   const signW = Math.min(200, bw - 40);
@@ -6811,7 +7674,7 @@ function renderPubExterior(time, elapsed) {
     }
     ctx.save();
     ctx.globalAlpha = alpha;
-    drawCharBody(x, streetY - chH, chW, chH, c, { walkPhase: t * 0.012, moving: prog < 1, facing: 1, time: time });
+    drawCharBody(x, streetY - chH, chW, chH, c, { walkPhase: t * 0.012, moving: prog < 1, facing: 1, time: time, coat: true });
     ctx.restore();
   });
 
@@ -6820,6 +7683,114 @@ function renderPubExterior(time, elapsed) {
   ctx.font = '16px Arial';
   ctx.textAlign = 'center';
   ctx.fillText('All six friends head to the Trabant pub…', W / 2, H * 0.10);
+}
+
+// --- Trabant pub Christmas surprise (end scene, interior phase) -------------
+// Timeline (ms after the interior phase starts):
+//   3000  a gift under the tree starts rumbling; everyone turns to look
+//   5500  the box rocks its way across the floor toward the table
+//   8300  it stops next to the table
+//   8800  the lid pops off and a woman in a Santa costume jumps out
+//   +3000 her "Merry Christmas!" bubble fades; she stays by the table
+const XMAS_T = { RUMBLE: 3000, MOVE: 5500, ARRIVE: 8300, POP: 8800, SPEECH: 3000 };
+
+function drawChristmasTree(g, cx, baseY, th, time) {
+  const tw = th * 0.62;
+  g.fillStyle = '#5c2d0e';
+  g.fillRect(cx - th * 0.05, baseY - th * 0.12, th * 0.10, th * 0.12);
+  const grad = g.createLinearGradient(cx - tw / 2, baseY - th, cx + tw / 2, baseY);
+  grad.addColorStop(0, '#2e8b57');
+  grad.addColorStop(1, '#14532d');
+  g.fillStyle = grad;
+  for (let i = 0; i < 3; i++) {
+    const topY = baseY - th + i * th * 0.26;
+    const halfW = tw * (0.32 + i * 0.20);
+    const botY = topY + th * 0.42;
+    g.beginPath();
+    g.moveTo(cx, topY);
+    g.lineTo(cx - halfW, botY);
+    g.lineTo(cx + halfW, botY);
+    g.closePath();
+    g.fill();
+  }
+  const starY = baseY - th - 4;
+  const starA = 0.7 + 0.3 * Math.sin(time * 0.004);
+  g.save();
+  g.globalAlpha = starA;
+  g.fillStyle = '#ffd700';
+  g.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? 9 : 4;
+    const a = -Math.PI / 2 + i * Math.PI / 5;
+    const px = cx + Math.cos(a) * r, py = starY + Math.sin(a) * r;
+    if (i === 0) g.moveTo(px, py); else g.lineTo(px, py);
+  }
+  g.closePath();
+  g.fill();
+  g.restore();
+  const ornCols = ['#e94560', '#ffd700', '#6cb4ee', '#ffffff'];
+  for (let i = 0; i < 14; i++) {
+    const ly = baseY - th * 0.18 - (i / 14) * th * 0.68;
+    const spread = tw * 0.42 * ((baseY - ly) / th) + 4;
+    const lx = cx + Math.sin(i * 2.7) * spread;
+    g.globalAlpha = 0.55 + 0.45 * Math.sin(time * 0.003 + i * 1.9);
+    g.fillStyle = ornCols[i % ornCols.length];
+    g.beginPath();
+    g.arc(lx, ly, 3, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.globalAlpha = 1;
+}
+
+function drawGiftBox(g, x, y, w, h, col, ribbon) {
+  g.fillStyle = col;
+  rr(x, y, w, h, 3);
+  g.fillStyle = ribbon;
+  g.fillRect(x + w / 2 - 2.5, y, 5, h);
+  g.fillRect(x, y + h / 2 - 2.5, w, 5);
+  g.beginPath();
+  g.arc(x + w / 2 - 5, y - 3, 4, 0, Math.PI * 2);
+  g.arc(x + w / 2 + 5, y - 3, 4, 0, Math.PI * 2);
+  g.fill();
+}
+
+function drawSantaHat(g, cx, headY, headR) {
+  g.fillStyle = '#ffffff';
+  rr(cx - headR * 1.15, headY - headR * 1.05, headR * 2.3, headR * 0.5, headR * 0.25);
+  g.fillStyle = '#d63031';
+  g.beginPath();
+  g.moveTo(cx - headR * 0.95, headY - headR * 0.95);
+  g.quadraticCurveTo(cx - headR * 0.2, headY - headR * 2.5, cx + headR * 1.1, headY - headR * 2.0);
+  g.lineTo(cx + headR * 0.95, headY - headR * 0.95);
+  g.closePath();
+  g.fill();
+  g.fillStyle = '#ffffff';
+  g.beginPath();
+  g.arc(cx + headR * 1.15, headY - headR * 2.0, headR * 0.38, 0, Math.PI * 2);
+  g.fill();
+}
+
+function drawEndBubble(g, cx, aboveY, text, alpha) {
+  g.save();
+  g.globalAlpha = Math.max(0, Math.min(1, alpha));
+  g.font = 'bold 15px Arial';
+  const tw = g.measureText(text).width;
+  const pw = tw + 26, ph = 30;
+  let bx = cx - pw / 2;
+  bx = Math.max(6, Math.min(W - pw - 6, bx));
+  const by = aboveY - ph;
+  g.fillStyle = '#ffffff';
+  rr(bx, by, pw, ph, 10);
+  g.beginPath();
+  g.moveTo(cx - 7, by + ph - 1);
+  g.lineTo(cx + 7, by + ph - 1);
+  g.lineTo(cx, by + ph + 9);
+  g.closePath();
+  g.fill();
+  g.fillStyle = '#1d1d24';
+  g.textAlign = 'center';
+  g.fillText(text, bx + pw / 2, by + ph - 9);
+  g.restore();
 }
 
 function renderPubInterior(time, elapsedIn) {
@@ -6843,6 +7814,44 @@ function renderPubInterior(time, elapsedIn) {
   // Floor
   ctx.fillStyle = '#3a2416';
   ctx.fillRect(0, H * 0.74, W, H * 0.26);
+
+  // --- Christmas event timeline: the rumbling gift box -----------------------
+  const xmas = endState.xmas || (endState.xmas = { rumbleSfx: false, arriveSfx: false, popSfx: false });
+  const treeX = W * 0.60;
+  const treeBaseY = H * 0.755;
+  const boxW = 46, boxH = 38;
+  const boxHomeX = treeX - boxW / 2 - 16;
+  const boxHomeY = treeBaseY - boxH;
+  // Stops on the floor in front of the table, near the seated characters
+  const boxFinalX = Math.max(10, W * 0.40 - boxW / 2);
+  const boxFinalY = H * 0.865 - boxH;
+  const lookOn = elapsedIn >= XMAS_T.RUMBLE && elapsedIn < XMAS_T.POP + 2200;
+
+  let boxX = boxHomeX, boxY = boxHomeY, boxRot = 0;
+  const opened = elapsedIn >= XMAS_T.POP;
+  if (elapsedIn >= XMAS_T.RUMBLE && elapsedIn < XMAS_T.MOVE) {
+    const k = (elapsedIn - XMAS_T.RUMBLE) / (XMAS_T.MOVE - XMAS_T.RUMBLE);
+    boxX += Math.sin(time * 0.045) * 3.5 * k;
+    boxRot = Math.sin(time * 0.05) * 0.07 * k;
+    if (!xmas.rumbleSfx) { xmas.rumbleSfx = true; playSfx('boss_rumble', 0.45); }
+  } else if (elapsedIn >= XMAS_T.MOVE && elapsedIn < XMAS_T.ARRIVE) {
+    const k = (elapsedIn - XMAS_T.MOVE) / (XMAS_T.ARRIVE - XMAS_T.MOVE);
+    const e = k * k * (3 - 2 * k); // smoothstep
+    boxX = boxHomeX + (boxFinalX - boxHomeX) * e;
+    boxY = boxHomeY + (boxFinalY - boxHomeY) * e - Math.abs(Math.sin(time * 0.018)) * 4;
+    boxRot = Math.sin(time * 0.03) * 0.13;
+    if (!xmas.arriveSfx) { xmas.arriveSfx = true; playSfx('boss_rumble', 0.45); }
+  } else if (opened) {
+    boxX = boxFinalX;
+    boxY = boxFinalY;
+  }
+
+  // Christmas tree + quiet gifts in the background (behind everyone)
+  softShadow(ctx, treeX, treeBaseY + 3, 46, 0.3);
+  drawChristmasTree(ctx, treeX, treeBaseY, H * 0.34, time);
+  drawGiftBox(ctx, treeX - 66, treeBaseY - 24, 30, 24, '#0984e3', '#ffd700');
+  drawGiftBox(ctx, treeX + 42, treeBaseY - 20, 26, 20, '#6c5ce7', '#ffffff');
+  drawGiftBox(ctx, treeX + 10, treeBaseY - 15, 20, 15, '#00b894', '#e94560');
 
   // --- Crowd: dancers on the left, bar crew and patrons on the right --------
   // Disco ball swaying gently above the dance floor
@@ -6870,7 +7879,8 @@ function renderPubInterior(time, elapsedIn) {
     { x: 0.31, build: 'male', shirt: '#e67e22', pants: '#2c3e50', hair: '#6b4226', skin: '#c68642', phase: 4.7 }
   ];
   dancers.forEach((d, i) => {
-    const bounce = Math.abs(Math.sin(time * 0.0045 + d.phase)) * 7;
+    // During the rumble the dancers slow down and stare at the box
+    const bounce = Math.abs(Math.sin(time * 0.0045 + d.phase)) * (lookOn ? 2 : 7);
     const sway = Math.sin(time * 0.0028 + d.phase) * 7;
     const dh = 64;
     const dy = H * 0.71 - dh - bounce;
@@ -6880,7 +7890,8 @@ function renderPubInterior(time, elapsedIn) {
       : { skin: d.skin, shirt: d.shirt, pants: d.pants, hair: d.hair };
     drawCharBody(W * d.x + sway, dy, 36, dh, pal, {
       walkPhase: time * 0.009 + d.phase, moving: true,
-      facing: Math.sin(time * 0.0012 + i * 1.7) > 0 ? 1 : -1,
+      facing: lookOn ? (boxX + boxW / 2 < W * d.x + 18 ? -1 : 1)
+                     : (Math.sin(time * 0.0012 + i * 1.7) > 0 ? 1 : -1),
       time: time, build: d.build, hairLen: d.hairLen || 0
     });
   });
@@ -6906,7 +7917,11 @@ function renderPubInterior(time, elapsedIn) {
     { x: barX + barW * 0.65, shirt: '#f5f6fa', pants: '#2d3436', hair: '#d4af37', skin: '#f5cba7' }
   ];
   bartenders.forEach(b => {
-    drawCharBody(b.x, barTop - 50, 34, 64, b, { walkPhase: 0, moving: false, facing: -1, time: time });
+    drawCharBody(b.x, barTop - 50, 34, 64, b, {
+      walkPhase: 0, moving: false,
+      facing: lookOn ? (boxX + boxW / 2 < b.x ? -1 : 1) : -1,
+      time: time
+    });
   });
   // Counter front + polished top edge
   ctx.fillStyle = '#5d3a1f';
@@ -6932,7 +7947,9 @@ function renderPubInterior(time, elapsedIn) {
     const py = H * 0.84 - ph + Math.sin(time * 0.0016 + i * 2.4) * 2;
     softShadow(ctx, p.x + 18, H * 0.845, 17, 0.28);
     drawCharBody(p.x, py, 36, ph, p, {
-      walkPhase: 0, moving: false, facing: -1, time: time,
+      walkPhase: 0, moving: false,
+      facing: lookOn ? (boxX + boxW / 2 < p.x ? -1 : 1) : -1,
+      time: time,
       build: p.female ? 'female' : 'male', hairLen: p.female ? 10 : 0
     });
     // drink in hand
@@ -6954,7 +7971,12 @@ function renderPubInterior(time, elapsedIn) {
     const chH = 78;
     const sx = tableX + 14 + (tableW - 28 - chH) * (i / (n - 1));
     const sy = tableTop - chH * 0.60 + Math.sin(time * 0.002 + i) * 1.6;
-    drawCharBody(sx, sy, chH, chH, c, { walkPhase: 0, moving: false, facing: 1, time: time });
+    drawCharBody(sx, sy, chH, chH, c, {
+      walkPhase: 0, moving: false,
+      facing: lookOn ? (boxX + boxW / 2 < sx ? -1 : 1) : 1,
+      time: time,
+      coat: true
+    });
   });
 
   // Table top drawn AFTER the characters so it hides their legs (sitting look)
@@ -6976,6 +7998,61 @@ function renderPubInterior(time, elapsedIn) {
     rr(bxx + 12, tableTop - 14, 9, 14, 2);
     ctx.fillStyle = '#7a9b2e';
     rr(bxx + 13, tableTop - 9, 7, 9, 2);
+  }
+
+  // --- The special gift box: rumbling at the tree, rocking over to the table,
+  // then popping open with a woman in a Santa costume jumping out ------------
+  // (drawn in the foreground, after the table, so the journey reads clearly)
+  softShadow(ctx, boxX + boxW / 2, boxY + boxH + 3, boxW * 0.55, 0.32);
+  ctx.save();
+  ctx.translate(boxX + boxW / 2, boxY + boxH);
+  ctx.rotate(boxRot);
+  const gbX = -boxW / 2, gbY = -boxH;
+  ctx.fillStyle = '#f6b93b';
+  rr(gbX, gbY, boxW, boxH, 4);
+  ctx.fillStyle = '#e94560';
+  ctx.fillRect(-3, gbY, 6, boxH);
+  ctx.fillRect(gbX, gbY + boxH / 2 - 3, boxW, 6);
+  // Lid: sits on the box until the pop, then flies off to the left and lands
+  const lidT = opened ? Math.min(1, (elapsedIn - XMAS_T.POP) / 700) : 0;
+  ctx.save();
+  ctx.translate(-lidT * 78, -Math.sin(lidT * Math.PI) * 70);
+  ctx.rotate(-lidT * 2.2);
+  ctx.fillStyle = '#f6b93b';
+  rr(gbX - 4, gbY - 9, boxW + 8, 11, 3);
+  ctx.fillStyle = '#e94560';
+  ctx.fillRect(-3, gbY - 9, 6, 11);
+  ctx.beginPath();
+  ctx.arc(-8, gbY - 11, 4, 0, Math.PI * 2);
+  ctx.arc(8, gbY - 11, 4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  ctx.restore();
+
+  // Santa-costume woman: jumps out of the box in an arc, then stands by it
+  if (opened) {
+    if (!xmas.popSfx) { xmas.popSfx = true; playSfx('beep'); playSfx('mission', 0.6); }
+    const jumpT = Math.max(0, Math.min(1, (elapsedIn - XMAS_T.POP) / 800));
+    const wW = 52, wH = 86;
+    const floorY = boxY + boxH;
+    const cxFrom = boxX + boxW / 2;
+    const cxTo = boxX - wW / 2 - 6;
+    const arcY = -Math.sin(jumpT * Math.PI) * 95;
+    const wxC = cxFrom + (cxTo - cxFrom) * jumpT;
+    const wyBottom = floorY + arcY - (jumpT >= 1 ? Math.abs(Math.sin(time * 0.004)) * 2 : 0);
+    softShadow(ctx, wxC, floorY + 3, wW * 0.45, 0.3);
+    drawCharBody(wxC - wW / 2, wyBottom - wH, wW, wH,
+      { skin: '#f5cba7', shirt: '#d63031', pants: '#d63031', hair: '#6b4226' },
+      { walkPhase: 0, moving: false, facing: 1, time: time, build: 'female', hairLen: 12, noWinter: true });
+    // Santa hat on her head (female skin: head at y + h*0.145, r = h*0.14)
+    drawSantaHat(ctx, wxC, wyBottom - wH + wH * 0.145, wH * 0.14);
+    // "Merry Christmas!" speech bubble, fading in and out
+    const bStart = XMAS_T.POP + 300, bEnd = bStart + XMAS_T.SPEECH;
+    if (elapsedIn > bStart && elapsedIn < bEnd) {
+      const aIn = Math.min(1, (elapsedIn - bStart) / 250);
+      const aOut = Math.min(1, (bEnd - elapsedIn) / 500);
+      drawEndBubble(ctx, wxC, wyBottom - wH - 14, 'Merry Christmas!', Math.min(aIn, aOut));
+    }
   }
 
   // Congratulations message
@@ -7128,6 +8205,7 @@ function selectDifficulty(diff) {
   scores = [0,0,0,0,0,0];
   relicUnlocked = [false,false,false,false,false,false];
   missionStats = [null,null,null,null,null,null];
+  weaponSwapped = [false,false,false,false,false,false];
   if (resumeSave) loadProgress(); // continue: resume saved mission progress
   else clearProgress();           // start from beginning: wipe any stale save
   charGameStates = [];
@@ -7150,6 +8228,7 @@ function selectDifficulty(diff) {
   document.getElementById('game-hud').classList.remove('hidden');
   showTouchControls();
   document.getElementById('action-buttons').classList.remove('hidden');
+  updateWeaponBtn();
   updateCharacterBar();
   updateScoreDisplay();
   updateHeartsDisplay();
@@ -7226,6 +8305,7 @@ function restartGame() {
   scores = [0,0,0,0,0,0];
   relicUnlocked = [false,false,false,false,false,false];
   missionStats = [null,null,null,null,null,null];
+  weaponSwapped = [false,false,false,false,false,false];
   clearProgress();
   refreshSaveNote();
   charGameStates = [];
@@ -7309,6 +8389,21 @@ function recalcLevels() {
   LEVELS[3].decorations = generateFactoryDecorations();
   LEVELS[4].decorations = generateSwissDecorations();
   LEVELS[5].decorations = generateServerDecorations();
+  if (WINTER_MODE) {
+    // Split scenes: snowy outdoor half + indoor half. The indoor half keeps
+    // only the items at/after the boundary (no snow decorations indoors),
+    // plus a Christmas tree or two inside.
+    const indoorXmas = [];
+    for (let cx = SPLIT_X + 300; cx < 4700; cx += 700 + Math.random() * 500) {
+      const th = 56 + Math.random() * 26;
+      indoorXmas.push({ type: 'xmastree', x: cx, w: Math.round(th * 0.62), h: th,
+                       bandOff: 0.1 + Math.random() * 0.5 });
+    }
+    LEVELS[3].decorations = generateWinterOutdoorDecorations()
+      .concat(generateFactoryDecorations().filter(d => d.x >= SPLIT_X + 80), indoorXmas);
+    LEVELS[5].decorations = generateWinterOutdoorDecorations()
+      .concat(generateServerDecorations().filter(d => d.x >= SPLIT_X + 80), indoorXmas);
+  }
   for (let i = 0; i < 6; i++) {
     LEVELS[i].target = { x: 4600, y: gy - targetDefs[i].h, w: targetDefs[i].w, h: targetDefs[i].h };
     // Keep live game states in sync when the window is resized mid-game
@@ -7362,6 +8457,13 @@ function preloadMusicElements() {
     try { el.load(); } catch (e) {}
     musicEls['end'] = el;
   }
+  if (!musicEls['endXmas']) {
+    const el = new Audio(MUSIC_END_XMAS_FILE);
+    el.loop = true;
+    el.preload = 'auto';
+    try { el.load(); } catch (e) {}
+    musicEls['endXmas'] = el;
+  }
 }
 
 function runLoadingScreen() {
@@ -7411,6 +8513,8 @@ function runLoadingScreen() {
 // --- Initialization ---
 function init() {
   detectMobile(); // before the canvas is sized: mobile zoom applies from frame one
+  updateWinterUI(); // apply the winter snow caps to the menu screens (December)
+  updateWeaponBtn(); // swap-weapon button visibility follows the winter theme
   setupCanvas();
   setupInput();
   setupMouse();

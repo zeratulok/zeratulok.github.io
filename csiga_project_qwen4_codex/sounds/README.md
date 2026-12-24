@@ -35,6 +35,8 @@ attribution required:
   https://pixabay.com/music/video-games-run-and-catch-x27em-full-version-retro-platform-game-music-442980/
 - End scene (Trabant pub): "A Video Game" by moodmode
   https://pixabay.com/music/video-games-a-video-game-248444/
+- End scene winter version (Trabant pub, December / winter theme): "Christmas" by Sub_Clair
+  https://pixabay.com/music/christmas-christmas-640379/
 
 ## File map
 
@@ -76,5 +78,6 @@ attribution required:
 | music_miki.mp3 | Pixabay "8-bit Arcade Mode" by moodmode (Content License) | Miki stage music (looped) |
 | music_sanyi.mp3 | Pixabay "Run And Catch 'em" by kaazoom (Content License) | Sanyi stage music (looped) |
 | music_endgame.mp3 | Pixabay "A Video Game" by moodmode (Content License) | Trabant pub end scene music (looped) |
+| music_endgame_christmas.mp3 | Pixabay "Christmas" by Sub_Clair (Content License) | Trabant pub end scene music, winter (December) theme (looped) |
 
 All files were converted to MP3 (ffmpeg) from the original pack formats.

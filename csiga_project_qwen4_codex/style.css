@@ -108,6 +108,7 @@ body { overflow: hidden; background: #1a1a2e; font-family: 'Segoe UI', Tahoma, G
 #ally-meter-fill { display: block; height: 100%; width: 100%; background: #4cd137; border-radius: 3px; transition: width 0.1s linear; }
 #btn-ally { width: 62px; height: 62px; font-size: 1.3rem; pointer-events: auto; }
 #btn-dodge { width: 62px; height: 62px; font-size: 1.3rem; pointer-events: auto; }
+#btn-weapon { width: 62px; height: 62px; font-size: 1.3rem; pointer-events: auto; }
 #lives-value { color: #4cd137; font-weight: bold; }
 
 /* Arcade GAME OVER screen */
@@ -222,13 +223,19 @@ html.mobile-view #hint-bar { bottom: calc(2px + env(safe-area-inset-bottom, 0px)
 /* One pass per hint: the text scrolls fully across, then rests off-screen
    left until the next hint (the JS times the fade to the pass length). */
 html.mobile-view #hint-scroll { padding-left: 100%; animation: hintScroll 14s linear; }
-/* Dodge + ally buttons sit on the same line as the FIRE button (bottom-aligned
-   with the 74px fire button). Right offset = 16px padding + 74px fire + 8px
-   gap, so DOM order dodge -> ally -> fire reads left to right. The buttons
-   shrink to 54px on mobile so the row also clears the d-pad on 360px screens. */
-html.mobile-view #action-buttons { bottom: calc(26px + env(safe-area-inset-bottom, 0px)); right: calc(98px + env(safe-area-inset-right, 0px)); gap: 8px; }
-html.mobile-view .action-btn { width: 54px; height: 54px; }
+/* Weapon swap + dodge + ally buttons sit on the same line as the FIRE button
+   (bottom-aligned with the 74px fire button). Right offset = 16px padding +
+   74px fire + 8px gap, so DOM order weapon -> dodge -> ally -> fire reads left
+   to right. Three buttons must stay small on mobile so the row clears the
+   d-pad: 44px normally, 36px on <=400px screens. */
+html.mobile-view #action-buttons { bottom: calc(26px + env(safe-area-inset-bottom, 0px)); right: calc(98px + env(safe-area-inset-right, 0px)); gap: 6px; }
+html.mobile-view .action-btn { width: 44px; height: 44px; }
 html.mobile-view .action-btn .action-icon { font-size: 1.2rem; }
+@media (max-width: 400px) {
+  html.mobile-view .action-btn { width: 36px; height: 36px; }
+  html.mobile-view #action-buttons { gap: 4px; }
+  html.mobile-view .action-btn .action-icon { font-size: 1rem; }
+}
 /* Compact HUD on mobile: no black box, no meters. Hearts (+ shield icon) and
    the bare score number share one line; relics shrink to icon + count. The
    dodge/ally buttons already show cooldown rings, so their meters are hidden.
@@ -266,4 +273,47 @@ html.mobile-view .pause-panel { padding: 20px 24px; gap: 12px; }
   html.mobile-view .difficulty-options { gap: 10px; }
   html.mobile-view .btn-difficulty { flex-direction: row; align-items: center; gap: 14px; padding: 10px 14px; }
   html.mobile-view .diff-preview { width: 150px; max-width: 150px; height: auto; flex-shrink: 0; }
+}
+
+/* --- Winter menu UI (December theme) --------------------------------------
+   Snow settles on the top edges of the intro title, buttons and character
+   tiles, and on the difficulty heading and tiles. Gated by the body.winter-ui
+   class (game.js sets it from WINTER_MODE); a gentle snowfall drifts over both
+   menu screens via the #menu-snow overlay canvas. */
+#menu-snow { position: fixed; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 120; }
+
+body.winter-ui #intro-screen .game-title,
+body.winter-ui #intro-screen .btn-primary,
+body.winter-ui #intro-screen .char-preview,
+body.winter-ui #difficulty-screen .btn-difficulty,
+body.winter-ui #difficulty-screen h2 { position: relative; }
+
+/* Keep the caps hugging the text instead of spanning the full-width block */
+body.winter-ui #intro-screen .game-title,
+body.winter-ui #difficulty-screen h2 { width: fit-content; margin-left: auto; margin-right: auto; }
+
+body.winter-ui #intro-screen .game-title::after,
+body.winter-ui #intro-screen .btn-primary::after,
+body.winter-ui #intro-screen .char-preview::after,
+body.winter-ui #difficulty-screen .btn-difficulty::after,
+body.winter-ui #difficulty-screen h2::after {
+  content: '';
+  position: absolute;
+  left: -4px;
+  right: -4px;
+  top: -8px;
+  height: 20px;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 7% 8px, #eef4f8 6px, rgba(238,244,248,0) 7px) no-repeat,
+    radial-gradient(circle at 21% 8px, #eef4f8 8px, rgba(238,244,248,0) 9px) no-repeat,
+    radial-gradient(circle at 36% 8px, #eef4f8 5px, rgba(238,244,248,0) 6px) no-repeat,
+    radial-gradient(circle at 52% 8px, #eef4f8 9px, rgba(238,244,248,0) 10px) no-repeat,
+    radial-gradient(circle at 68% 8px, #eef4f8 6px, rgba(238,244,248,0) 7px) no-repeat,
+    radial-gradient(circle at 83% 8px, #eef4f8 8px, rgba(238,244,248,0) 9px) no-repeat,
+    radial-gradient(circle at 95% 8px, #eef4f8 5px, rgba(238,244,248,0) 6px) no-repeat,
+    linear-gradient(#eef4f8, #eef4f8) no-repeat;
+  background-size: auto, auto, auto, auto, auto, auto, auto, 100% 8px;
+  border-radius: 6px 6px 2px 2px;
+  filter: drop-shadow(0 2px 3px rgba(0,0,0,0.35));
 }
