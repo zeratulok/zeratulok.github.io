@@ -51,6 +51,59 @@
   const CRASH_BACKOFF = 0.07;        // fraction of the leg lost on a crash
   const CRASH_GRACE = 1.5;           // seconds without collisions after a crash
   const LANES = [-0.62, -0.21, 0.21, 0.62];
+  // Monique's mood-o-meter: a continuous value from -1 (angry) to +1 (happy).
+  // Clean kilometres and near misses lift it, a crash slams it down, and it
+  // slowly relaxes toward neutral between events so the meter keeps breathing.
+  const MOOD_CRASH_DROP = 0.8;
+  const MOOD_CLEAN_RISE = 0.035;      // per second while driving clean
+  const MOOD_NEAR_MISS_RISE = 0.12;   // per near miss
+  const MOOD_DECAY = 0.02;            // per second, proportional pull to neutral
+  const NEAR_MISS_NEAR = 0.30;        // the collision threshold - inside is a crash
+  const NEAR_MISS_FAR = 0.62;         // just outside a collision counts as a near miss
+  const MOOD_BUBBLE_THRESHOLD = -0.35; // below this she starts grumbling at Adriano
+  // Grievances Monique mutters in a speech bubble while her mood is in the red.
+  const MOOD_INSULTS = [
+    'My mum drives better!',
+    "I shouldn't have let you drive!",
+    'Are you even trying, Adriano?',
+    'One more scrape and I am walking home!',
+    'Your licence owes me an apology!',
+    'Slow down, or I take the wheel!',
+    'This better not scratch the paint!',
+    "I've seen better drivers on tram 1!"
+  ];
+  // Monique's face palette (the wife in the Duster - see the intro family).
+  const MONIQUE_SKIN = '#f5cba7';
+  const MONIQUE_HAIR = '#2b1d12';
+  // Per-leg traffic temperament: leg 1 (Budapest->Vienna) is chaotic - angry
+  // drivers overtake, lean out and shout insults, then speed off; legs 2-4 are
+  // mostly normal with the occasional overtake; the UK legs (6-7) are very
+  // polite - nearby cars yield with apologies. Leg 0 stays neutral.
+  function trafficProfile(leg) {
+    if (leg === 1) return { rage: 0.65, yield: 0 };
+    if (leg >= 6) return { rage: 0, yield: 0.6 };
+    if (leg === 0) return { rage: 0, yield: 0 };
+    return { rage: 0.18, yield: 0 };
+  }
+  const RAGE_LINES = [
+    'Get out of my lane!',
+    'Learn to drive!',
+    'Use your blinker!',
+    'Grandma drives better!',
+    'Pick a lane, hero!',
+    'Move it, move it!',
+    'What are you doing?!',
+    'Zoom zoom, genius!'
+  ];
+  const YIELD_LINES = [
+    'Sorry!',
+    'Sorry sorry sorry!',
+    'My bad, old chap!',
+    'Apologies!',
+    'Pardon me!',
+    'Sorry - you go ahead!',
+    'Quite sorry, that!'
+  ];
   const SNOW_COUNT = 90;             // winter snowflakes on the driving view
 
   function legStartSeg(i) { return i * LEG_SEGS; }
@@ -526,6 +579,168 @@
     };
   }
 
+  // Rounded speech bubble with a tail pointing down at the car, drawn in
+  // screen space so the text stays readable regardless of the car's scale.
+  function drawSpeechBubble(g, x, y, text, scale, tint, alpha, tailDir) {
+    g.save();
+    g.globalAlpha = Math.max(0, Math.min(1, alpha));
+    const fs = Math.max(11, Math.min(20, Math.round(11 * scale + 6)));
+    g.font = 'bold ' + fs + 'px sans-serif';
+    const tw = g.measureText(text).width;
+    const pw = tw + fs * 1.3, ph = fs * 1.85;
+    const bx = Math.max(pw / 2 + 6, Math.min(W - pw / 2 - 6, x));
+    const by = Math.max(ph + 26, y);
+    // tail first; the bubble fill then covers its top edge
+    g.fillStyle = tint;
+    g.strokeStyle = 'rgba(40,50,70,0.85)';
+    g.lineWidth = 1.5;
+    g.beginPath();
+    if (tailDir === 'left') {
+      // tail aims down-left, back at the speaker (used by Monique's grumbles)
+      g.moveTo(bx - pw / 2 + 4, by - 5); g.lineTo(bx - pw / 2 + 16, by - 5); g.lineTo(bx - pw / 2 - 8, by + 8);
+    } else {
+      g.moveTo(bx - 6, by - 3); g.lineTo(bx + 6, by - 3); g.lineTo(bx - 2, by + 9);
+    }
+    g.closePath(); g.fill(); g.stroke();
+    if (g.roundRect) { g.beginPath(); g.roundRect(bx - pw / 2, by - ph, pw, ph, ph / 2.6); g.fill(); g.stroke(); }
+    else { g.fillRect(bx - pw / 2, by - ph, pw, ph); g.strokeRect(bx - pw / 2, by - ph, pw, ph); }
+    g.fillStyle = '#2c3e50';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(text, bx, by - ph / 2 + 1);
+    g.restore();
+  }
+
+  // ---------------- Monique's mood-o-meter ----------------
+  // A half-circle gauge (red = angry at the left, yellow = neutral at the top,
+  // green = happy at the right) wrapped around Monique's face. The knob angle
+  // and every facial feature are interpolated continuously from st.mood
+  // (-1..+1), never stepped.
+  function moodArcColor(t) {
+    const red = [231, 76, 60], yellow = [241, 196, 15], green = [46, 204, 113];
+    let a, b, k;
+    if (t < 0.5) { a = red; b = yellow; k = t / 0.5; }
+    else { a = yellow; b = green; k = (t - 0.5) / 0.5; }
+    return 'rgb(' + Math.round(a[0] + (b[0] - a[0]) * k) + ',' +
+      Math.round(a[1] + (b[1] - a[1]) * k) + ',' +
+      Math.round(a[2] + (b[2] - a[2]) * k) + ')';
+  }
+
+  function moodMeterLayout() {
+    const R = Math.max(20, Math.min(32, H * 0.05));  // gauge radius
+    const fR = R * 0.62;                             // face radius
+    const pw = 2 * R + 16;
+    const arcCy = 15 + R;                            // gauge baseline y
+    const ph = arcCy + fR * 1.7;
+    return { R: R, fR: fR, pw: pw, ph: ph, cx: 8 + pw / 2, arcCy: arcCy };
+  }
+
+  function drawMoodMeter(g, st) {
+    const L = moodMeterLayout();
+    const mood = Math.max(-1, Math.min(1, st.mood));
+    const flash = st.moodFlash > 0;
+    g.save();
+    // panel background - reddens briefly after a crash
+    g.fillStyle = flash ? 'rgba(120,32,26,0.72)' : 'rgba(20,26,40,0.65)';
+    if (g.roundRect) { g.beginPath(); g.roundRect(8, 8, L.pw, L.ph, 8); g.fill(); }
+    else g.fillRect(8, 8, L.pw, L.ph);
+
+    // half-circle gauge: gradient segments red -> yellow -> green
+    const segs = 24;
+    g.lineWidth = Math.max(5, L.R * 0.24);
+    g.lineCap = 'butt';
+    for (let i = 0; i < segs; i++) {
+      const t0 = i / segs, t1 = (i + 1) / segs;
+      g.strokeStyle = moodArcColor((t0 + t1) / 2);
+      g.beginPath();
+      g.arc(L.cx, L.arcCy, L.R, Math.PI * (1 + t0), Math.PI * (1 + t1) + 0.03);
+      g.stroke();
+    }
+
+    // mood knob sliding on the arc: left = angry, top = neutral, right = happy
+    const ka = Math.PI * (1.5 + mood / 2);
+    const kx = L.cx + L.R * Math.cos(ka), ky = L.arcCy + L.R * Math.sin(ka);
+    g.beginPath(); g.arc(kx, ky, Math.max(4.5, L.R * 0.17), 0, Math.PI * 2);
+    g.fillStyle = '#ffffff'; g.fill();
+    g.lineWidth = 2; g.strokeStyle = 'rgba(20,26,40,0.8)'; g.stroke();
+
+    // Monique's face - expression interpolated continuously from the mood
+    const jx = flash ? Math.sin(st.clockMs * 0.09) * 2 : 0;
+    const fx = L.cx + jx, fy = L.arcCy + L.fR * 0.35, fR = L.fR;
+    // long hair behind the face, plus side locks
+    g.fillStyle = MONIQUE_HAIR;
+    g.beginPath(); g.ellipse(fx, fy - fR * 0.12, fR * 1.14, fR * 1.18, 0, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.ellipse(fx - fR * 0.92, fy + fR * 0.55, fR * 0.34, fR * 0.75, 0.15, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.ellipse(fx + fR * 0.92, fy + fR * 0.55, fR * 0.34, fR * 0.75, -0.15, 0, Math.PI * 2); g.fill();
+    // face
+    g.beginPath(); g.arc(fx, fy, fR, 0, Math.PI * 2);
+    g.fillStyle = MONIQUE_SKIN; g.fill();
+    // fringe: upper half-ellipse hair cap over the forehead
+    g.beginPath(); g.ellipse(fx, fy - fR * 0.42, fR * 1.0, fR * 0.6, 0, Math.PI, Math.PI * 2); g.fill();
+    // eyes: happy squints them, angry widens them (continuous squish)
+    const squish = 1 - 0.3 * Math.max(0, mood) + 0.2 * Math.max(0, -mood);
+    const ex = fR * 0.38, ey = fy - fR * 0.02;
+    for (const s of [-1, 1]) {
+      g.beginPath();
+      g.ellipse(fx + s * ex, ey, fR * 0.19, fR * 0.19 * squish, 0, 0, Math.PI * 2);
+      g.fillStyle = '#ffffff'; g.fill();
+      g.beginPath();
+      g.arc(fx + s * ex, ey + fR * 0.02, fR * 0.09, 0, Math.PI * 2);
+      g.fillStyle = '#2b1d12'; g.fill();
+    }
+    // eyebrows: inner ends drop when angry, lift when happy
+    const browY = fy - fR * 0.30;
+    const innerDy = -mood * fR * 0.16, outerDy = -mood * fR * 0.03;
+    g.strokeStyle = MONIQUE_HAIR;
+    g.lineWidth = Math.max(2, fR * 0.12);
+    g.lineCap = 'round';
+    for (const s of [-1, 1]) {
+      g.beginPath();
+      g.moveTo(fx + s * fR * 0.58, browY + outerDy);
+      g.quadraticCurveTo(fx + s * fR * 0.37, browY + (innerDy + outerDy) / 2 - fR * 0.05, fx + s * fR * 0.16, browY + innerDy);
+      g.stroke();
+    }
+    // mouth: bowl-shaped smile when happy, inverted bowl when angry
+    const mouthY = fy + fR * 0.44;
+    const cornerDy = -mood * fR * 0.06;
+    g.strokeStyle = '#a04030';
+    g.lineWidth = Math.max(2, fR * 0.11);
+    g.beginPath();
+    g.moveTo(fx - fR * 0.30, mouthY + cornerDy);
+    g.quadraticCurveTo(fx, mouthY + mood * fR * 0.30, fx + fR * 0.30, mouthY + cornerDy);
+    g.stroke();
+    // happy blush fades in with the mood
+    const blush = Math.max(0, mood) * 0.45;
+    if (blush > 0.02) {
+      g.fillStyle = 'rgba(232,110,110,' + blush.toFixed(3) + ')';
+      for (const s of [-1, 1]) {
+        g.beginPath(); g.arc(fx + s * fR * 0.55, fy + fR * 0.20, fR * 0.16, 0, Math.PI * 2); g.fill();
+      }
+    }
+    g.restore();
+  }
+
+  // Monique's grumbling speech bubble: appears beside the mood-o-meter while
+  // she is in a bad mood, tail pointing back at her portrait in the panel.
+  function drawMoodBubble(g, st) {
+    if (st.moodBubbleT <= 0 || !st.moodBubbleText) return;
+    // fade in over 0.3s, fade out over the last 0.6s of the episode
+    const alpha = Math.min(1, (st.moodBubbleDur - st.moodBubbleT) / 0.3, st.moodBubbleT / 0.6);
+    if (alpha <= 0) return;
+    const L = moodMeterLayout();
+    const scale = Math.max(0.9, Math.min(1.3, H / 600));
+    const fs = Math.max(11, Math.min(20, Math.round(11 * scale + 6)));
+    g.save();
+    g.font = 'bold ' + fs + 'px sans-serif';
+    const bw = g.measureText(st.moodBubbleText).width + fs * 1.3;
+    g.restore();
+    // bubble sits just right of the meter panel; the left-pointing tail
+    // aims back at her face inside the panel
+    const bx = 8 + L.pw + 10 + bw / 2;
+    const by = 8 + L.ph * 0.62 + 8;
+    drawSpeechBubble(g, bx, by, st.moodBubbleText, scale, 'rgba(255,235,238,0.95)', alpha, 'left');
+  }
+
   function drawTrafficCarRear(g, cx, cy, scale, car, t) {
     g.save();
     g.translate(cx, cy);
@@ -549,7 +764,46 @@
     }
     g.fillStyle = '#c0392b';
     g.fillRect(-w / 2 + 3, -10, 7, 6); g.fillRect(w / 2 - 10, -10, 7, 6);
+    // Event extras: an angry driver leaning out (rage) or a polite wave (yield)
+    if (car.event === 'rage' && car.shoutT > 0) {
+      const dir = car.leanDir || 1;
+      g.save();
+      g.translate(dir * (w / 2 - 5), -h + 8);
+      g.rotate(dir * 0.45);
+      g.fillStyle = car.color;
+      g.fillRect(-4, -2, 8, 12);
+      g.fillStyle = '#f1c27d';
+      g.beginPath(); g.arc(0, -7, 5, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = '#6d4a2f';
+      g.lineWidth = 1.4;
+      g.beginPath(); g.moveTo(-4.5, -10.5); g.lineTo(-1, -9); g.moveTo(4.5, -10.5); g.lineTo(1, -9); g.stroke();
+      g.fillStyle = '#7a1f1f';
+      g.beginPath(); g.ellipse(0, -4.5, 2, 2.6, 0, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = '#f1c27d';
+      g.lineWidth = 3;
+      g.beginPath(); g.moveTo(0, 0); g.lineTo(dir * 9, -7 + Math.sin(t * 14) * 2.5); g.stroke();
+      g.restore();
+    } else if (car.event === 'yield' && car.yieldT > 0) {
+      const dir = car.waveDir || 1;
+      g.save();
+      g.translate(dir * (w / 2 - 5), -h + 8);
+      g.fillStyle = '#f1c27d';
+      g.beginPath(); g.arc(0, -6, 4.5, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = '#f1c27d';
+      g.lineWidth = 3;
+      g.beginPath(); g.moveTo(0, -1); g.lineTo(dir * 8, -9 + Math.sin(t * 10) * 3); g.stroke();
+      g.restore();
+    }
     g.restore();
+    // Speech bubbles are drawn in screen space so the text size is
+    // independent of the car's projected scale.
+    const shoutT = car.event === 'rage' ? car.shoutT : (car.event === 'yield' ? car.yieldT : 0);
+    if (shoutT > 0 && scale > 0.45) {
+      const text = car.event === 'rage' ? car.shoutText : car.yieldText;
+      const tint = car.event === 'rage' ? '#ffe9a8' : '#e3f6ff';
+      const fade = Math.min(1, shoutT / 0.4);
+      drawSpeechBubble(g, cx, cy - h * scale - 10, text, scale, tint, fade);
+    }
   }
 
   // ---------------- Pseudo-3D projection (OutRun style) ----------------
@@ -950,9 +1204,16 @@
       spinDir: 1,
       traffic: [],
       spawnT: 1.0,
+      yieldT: 0,           // cooldown for the UK "polite yield" checks
       crashCount: 0,
       crashPos: 0,         // world position where the last crash happened
       graceT: 0,           // collision-immunity seconds after a crash respawn
+      mood: 0,             // Monique's mood: -1 angry .. 0 neutral .. +1 happy
+      moodFlash: 0,        // red shake feedback timer after a crash
+      moodBubbleT: 0,      // seconds remaining of the grumble speech bubble
+      moodBubbleDur: 0,    // total length of the current bubble episode
+      moodBubbleText: '',  // the insult currently on display
+      moodBubbleCd: 0,     // cooldown between bubble episodes
       boostReady: 1,       // 0..1 boost recharge progress
       boostActive: 0,      // seconds of boost burst remaining
       boostFlash: 0,       // glow timer when the boost recharges
@@ -1028,6 +1289,12 @@
       st.crashPos = st.position;
       st.spinDir = Math.random() < 0.5 ? -1 : 1;
       st.crashCount++;
+      st.mood = Math.max(-1, st.mood - MOOD_CRASH_DROP);
+      st.moodFlash = 1.2;
+      // a crash makes her mutter at Adriano straight away
+      st.moodBubbleT = st.moodBubbleDur = 3.5;
+      st.moodBubbleText = MOOD_INSULTS[Math.floor(Math.random() * MOOD_INSULTS.length)];
+      st.moodBubbleCd = 8;
       sfxHurt();
     }
 
@@ -1060,6 +1327,11 @@
 
     function updateDrive(dts) {
       st.elapsed += dts;
+      // Monique's mood: clean kilometres lift her, and the meter slowly
+      // relaxes toward neutral between events so it keeps breathing.
+      st.mood += MOOD_CLEAN_RISE * dts;
+      st.mood -= st.mood * MOOD_DECAY * dts;
+      st.mood = Math.max(-1, Math.min(1, st.mood));
       let steer = 0;
       if (keys.ArrowLeft || keys.KeyA || touchState.left) steer -= 1;
       if (keys.ArrowRight || keys.KeyD || touchState.right) steer += 1;
@@ -1082,26 +1354,119 @@
       st.steerLean += (steer - st.steerLean) * Math.min(1, dts * 8);
       st.position += st.speed * dts;
 
-      // traffic spawning ahead of the player
+      // Traffic spawning: ahead by default. On chaotic legs an angry driver
+      // spawns BEHIND at overtake speed; cars behind are never rendered until
+      // they cross into the player's own segment, so that pop-in IS the
+      // overtake moment.
+      const profile = trafficProfile(st.leg);
       st.spawnT -= dts;
       if (st.spawnT <= 0 && st.traffic.length < diffCfg.maxCars) {
         st.spawnT = diffCfg.spawnEvery * (0.7 + Math.random() * 0.6);
-        const car = makeTrafficCar(Math.random);
-        car.z = st.position + SEG_LEN * (DRAW_DIST - 8 - Math.random() * 12);
-        car.x = car.lane;
-        st.traffic.push(car);
+        if (profile.rage > 0 && Math.random() < profile.rage) {
+          const car = makeTrafficCar(Math.random);
+          let nearLane = LANES[0], nearD = 9;
+          for (const L of LANES) {
+            const d = Math.abs(L - st.playerX);
+            if (d < nearD) { nearD = d; nearLane = L; }
+          }
+          if (nearD <= 0.9) {
+            car.event = 'rage';
+            car.lane = nearLane;
+            car.x = nearLane;
+            car.z = st.position - 2600; // behind; the cull line is -3000
+            // divided by trafficSpeed so the EFFECTIVE overtake speed is
+            // ~1.45x the player's cruise on every difficulty
+            car.speed = st.cruiseSpeed * 1.45 / diffCfg.trafficSpeed;
+            car.wobble = 0;
+            st.traffic.push(car);
+          }
+        } else {
+          const car = makeTrafficCar(Math.random);
+          car.z = st.position + SEG_LEN * (DRAW_DIST - 8 - Math.random() * 12);
+          car.x = car.lane;
+          st.traffic.push(car);
+        }
       }
       for (const car of st.traffic) {
+        if (car.event === 'rage') {
+          car.z += car.speed * diffCfg.trafficSpeed * dts;
+          const segStart = Math.floor(st.position / SEG_LEN) * SEG_LEN;
+          if (!car.shouted && car.z >= segStart && car.z - st.position < 1500) {
+            // pulled alongside: shout an insult and lean out of the window
+            car.shouted = true;
+            car.shoutT = 1.6;
+            car.shoutText = RAGE_LINES[Math.floor(Math.random() * RAGE_LINES.length)];
+            car.leanDir = st.playerX >= car.x ? 1 : -1;
+            playSfx('beep', 0.5);
+          }
+          if (car.shoutT > 0) {
+            car.shoutT -= dts;
+            // hold beside the player's line while shouting
+            const tx = Math.max(-1, Math.min(1, st.playerX));
+            car.x += (tx - car.x) * Math.min(1, dts * 3);
+          } else if (car.shouted && !car.escaped) {
+            // done shouting: peel away and speed off into the distance
+            car.escaped = true;
+            car.speed *= 1.5;
+          }
+          if (car.escaped) car.x += (car.lane - car.x) * Math.min(1, dts * 2);
+          continue;
+        }
+        if (car.event === 'yield') {
+          car.z += car.speed * diffCfg.trafficSpeed * dts;
+          car.yieldT -= dts;
+          // drift politely out of the player's way
+          const away = car.x >= st.playerX ? 1 : -1;
+          car.x = Math.max(-1.35, Math.min(1.35, car.x + away * 0.7 * dts));
+          continue;
+        }
         car.z += car.speed * diffCfg.trafficSpeed * dts;
         car.x += Math.sin(st.clockMs * 0.001 + car.wobble) * 0.03 * dts;
+        // Near miss: the car just slid past the player's nose without hitting
+        // (lateral distance just outside the collision band) - Monique gets a
+        // little thrill. Counted once per car, detected on the exact crossing
+        // frame so slow frame rates cannot skip it.
+        const dz = car.z - st.position;
+        if (!car.nearMissed && car.prevDz > 0 && dz <= 0) {
+          const dx = Math.abs(car.x - st.playerX);
+          if (dx >= NEAR_MISS_NEAR && dx <= NEAR_MISS_FAR) {
+            car.nearMissed = true;
+            st.mood = Math.min(1, st.mood + MOOD_NEAR_MISS_RISE);
+          }
+        }
+        car.prevDz = dz;
       }
       st.traffic = st.traffic.filter(c => c.z > st.position - 3000 && c.z < st.position + SEG_LEN * (DRAW_DIST + 24));
+
+      // UK manners (legs 6-7): nearby cars in the player's path politely pull
+      // aside with an apology bubble instead of forcing an overtake.
+      if (profile.yield > 0) {
+        st.yieldT -= dts;
+        if (st.yieldT <= 0) {
+          st.yieldT = 0.7;
+          for (const car of st.traffic) {
+            if (car.event) continue;
+            const dz = car.z - st.position;
+            if (dz > 0 && dz < 5200 && Math.abs(car.x - st.playerX) < 0.5 && Math.random() < profile.yield) {
+              car.event = 'yield';
+              car.yieldT = 1.6;
+              car.yieldText = YIELD_LINES[Math.floor(Math.random() * YIELD_LINES.length)];
+              car.waveDir = st.playerX >= car.x ? -1 : 1;
+              car.speed *= 0.85;
+              break; // at most one yielding car at a time
+            }
+          }
+        }
+      }
 
       // collision: only cars AHEAD inside the draw window can hit. Cars already
       // passed (behind the player, or culled while off-screen) must never crash
       // the player when changing lanes - that was the invisible ghost-car bug.
+      // Event cars (rage overtake / polite yield) are collision-immune: the
+      // rage car deliberately drives alongside the player while it shouts.
       if (st.graceT <= 0) {
         for (const car of st.traffic) {
+          if (car.event) continue;
           if (car.z > st.position && car.z - st.position < 1400 && Math.abs(car.x - st.playerX) < 0.30) {
             crash();
             return;
@@ -1190,6 +1555,15 @@
       }
       if (st.boostFlash > 0) st.boostFlash = Math.max(0, st.boostFlash - dts);
       if (st.graceT > 0) st.graceT = Math.max(0, st.graceT - dts);
+      if (st.moodFlash > 0) st.moodFlash = Math.max(0, st.moodFlash - dts);
+      if (st.moodBubbleCd > 0) st.moodBubbleCd = Math.max(0, st.moodBubbleCd - dts);
+      if (st.moodBubbleT > 0) st.moodBubbleT = Math.max(0, st.moodBubbleT - dts);
+      // while the mood stays in the red she keeps grumbling about the driving
+      if (st.mood < MOOD_BUBBLE_THRESHOLD && st.moodBubbleT <= 0 && st.moodBubbleCd <= 0 && st.phase === 'drive') {
+        st.moodBubbleT = st.moodBubbleDur = 3.0;
+        st.moodBubbleText = MOOD_INSULTS[Math.floor(Math.random() * MOOD_INSULTS.length)];
+        st.moodBubbleCd = 7;
+      }
 
       if (st.skipRequested) { st.skipRequested = false; if (st.phase === 'intro') beginDrive(); }
       if (st.choicePick) {
@@ -1561,7 +1935,10 @@
 
     function drawHud(g, st) {
       g.save();
-      // top-left: current leg + progress bar
+      // top-left: Monique's mood-o-meter, with the leg panel below it
+      drawMoodMeter(g, st);
+      drawMoodBubble(g, st);
+      const topOff = moodMeterLayout().ph + 16;
       // The Le Shuttle train crosses Calais -> Folkestone, so the London leg
       // starts from Folkestone when the train was chosen; ferry players start
       // from Dover.
@@ -1570,19 +1947,19 @@
       const to = CITIES[Math.min(st.leg + 1, CITIES.length - 1)].name;
       const lw = Math.min(W * 0.44, 340);
       g.fillStyle = 'rgba(20,26,40,0.65)';
-      if (g.roundRect) { g.beginPath(); g.roundRect(10, 10, lw, 48, 8); g.fill(); }
-      else g.fillRect(10, 10, lw, 48);
+      if (g.roundRect) { g.beginPath(); g.roundRect(10, topOff, lw, 48, 8); g.fill(); }
+      else g.fillRect(10, topOff, lw, 48);
       g.textAlign = 'left';
       g.fillStyle = '#ffffff';
       g.font = 'bold ' + Math.round(H * 0.028) + 'px sans-serif';
-      g.fillText(from + '  ->  ' + to, 20, 31);
+      g.fillText(from + '  ->  ' + to, 20, topOff + 21);
       const legStart = legStartSeg(st.leg) * SEG_LEN;
       const legLen = LEG_SEGS * SEG_LEN;
       const prog = Math.min(1, Math.max(0, (st.position - legStart) / legLen));
       g.fillStyle = 'rgba(255,255,255,0.25)';
-      g.fillRect(20, 41, lw - 20, 8);
+      g.fillRect(20, topOff + 31, lw - 20, 8);
       g.fillStyle = '#ffd166';
-      g.fillRect(20, 41, (lw - 20) * prog, 8);
+      g.fillRect(20, topOff + 31, (lw - 20) * prog, 8);
       // top-right: elapsed time
       const secs = Math.floor(st.elapsed);
       const mm = String(Math.floor(secs / 60)).padStart(2, '0');
