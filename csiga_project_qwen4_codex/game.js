@@ -452,7 +452,7 @@ let musicChar = -1;      // whose track is loaded/playing right now
 function musicVolume() { return Math.min(1, (musicPct / 100) * MUSIC_VOL); }
 
 function musicAllowed() {
-  return musicPct > 0 && (gameState === 'gameplay' || gameState === 'paused' || gameState === 'bonusminigame');
+  return musicPct > 0 && (gameState === 'gameplay' || gameState === 'paused' || gameState === 'bonusminigame' || gameState === 'charintro');
 }
 
 function stopMusic() {
@@ -6167,6 +6167,364 @@ function resetControlState() {
   if (canvas) canvas.style.cursor = 'default'; // never inherit a hidden cursor
 }
 
+// --- Per-character mission intros ---
+// Data-driven: CHAR_INTROS[charIdx] holds an optional intro definition
+// { duration, render(ctx, elapsed, duration, W, H) }. Characters with null
+// start gameplay immediately as usual. Each intro plays once per playthrough
+// when entering that character's main mission and can be skipped with Space
+// (desktop) or the #intro-skip-btn touch button (mobile).
+let charIntroPlayed = [false, false, false, false, false, false];
+let activeCharIntro = null;
+
+function drawAdrianoLivingRoom(g, elapsed, W, H, paperLowerFrac, showBubble) {
+  const tSec = elapsed / 1000;
+  // Warm living-room wall + wooden floor
+  const wallGrad = g.createLinearGradient(0, 0, 0, H * 0.72);
+  wallGrad.addColorStop(0, '#2c2538');
+  wallGrad.addColorStop(1, '#463952');
+  g.fillStyle = wallGrad;
+  g.fillRect(0, 0, W, H * 0.72);
+
+  // Baseboard + wooden floor
+  g.fillStyle = '#3b2b22';
+  g.fillRect(0, H * 0.72 - 8, W, 10);
+  const floorGrad = g.createLinearGradient(0, H * 0.72, 0, H);
+  floorGrad.addColorStop(0, '#6e4b32');
+  floorGrad.addColorStop(1, '#4a301e');
+  g.fillStyle = floorGrad;
+  g.fillRect(0, H * 0.72, W, H * 0.28);
+
+  // Rug under sofa
+  g.fillStyle = '#7f2c2c';
+  g.beginPath();
+  g.ellipse(W * 0.50, H * 0.86, W * 0.30, H * 0.08, 0, 0, Math.PI * 2);
+  g.fill();
+  g.strokeStyle = '#d4a359';
+  g.lineWidth = 3;
+  g.stroke();
+
+  // Framed snail painting on left wall
+  const picX = W * 0.14, picY = H * 0.16, picW = 110, picH = 82;
+  g.fillStyle = '#5c3d24';
+  g.fillRect(picX - 6, picY - 6, picW + 12, picH + 12);
+  g.fillStyle = '#87ceeb';
+  g.fillRect(picX, picY, picW, picH);
+  g.fillStyle = '#6ab04c';
+  g.fillRect(picX, picY + picH * 0.65, picW, picH * 0.35);
+  g.fillStyle = '#c0392b';
+  g.beginPath();
+  g.arc(picX + picW * 0.5, picY + picH * 0.55, 16, 0, Math.PI * 2);
+  g.fill();
+
+  // Background telly on TV stand (right-back) with flashing / pulsating lights
+  const tvX = W * 0.72, tvY = H * 0.24, tvW = 164, tvH = 104;
+  const tvColors = ['#3498db', '#9b59b6', '#e67e22', '#1abc9c', '#f1c40f'];
+  const cIdx = Math.floor(tSec * 3.2) % tvColors.length;
+  const tvCol = tvColors[cIdx];
+  const pulse = 0.55 + 0.45 * Math.sin(tSec * 9.5);
+
+  // Pulsating ambient light cast by the telly onto wall & room
+  const glow = g.createRadialGradient(tvX + tvW / 2, tvY + tvH / 2, 18, tvX + tvW / 2, tvY + tvH / 2, 230);
+  glow.addColorStop(0, tvCol);
+  glow.addColorStop(1, 'rgba(0,0,0,0)');
+  g.save();
+  g.globalAlpha = 0.26 * pulse;
+  g.fillStyle = glow;
+  g.fillRect(tvX - 180, tvY - 140, tvW + 360, tvH + 300);
+  g.restore();
+
+  // TV stand
+  g.fillStyle = '#2d221c';
+  g.fillRect(tvX - 10, tvY + tvH + 14, tvW + 20, 44);
+  g.fillStyle = '#1e1612';
+  g.fillRect(tvX + tvW * 0.42, tvY + tvH, tvW * 0.16, 16);
+
+  // TV bezel + flashing screen
+  g.fillStyle = '#16161d';
+  g.fillRect(tvX - 8, tvY - 8, tvW + 16, tvH + 16);
+  g.fillStyle = tvCol;
+  g.globalAlpha = 0.65 + 0.35 * pulse;
+  g.fillRect(tvX, tvY, tvW, tvH);
+  // Animated scanlines / flickering shapes on the telly
+  g.fillStyle = 'rgba(255,255,255,0.35)';
+  const barY = tvY + ((tSec * 65) % tvH);
+  g.fillRect(tvX, barY, tvW, 8);
+  g.fillRect(tvX + 18 + Math.sin(tSec * 5) * 14, tvY + 26, 46, 36);
+  g.globalAlpha = 1;
+
+  // Sofa (center-left)
+  const sfX = W * 0.25, sfY = H * 0.50, sfW = 310, sfH = 128;
+  // Backrest
+  g.fillStyle = '#2d6a4f';
+  g.fillRect(sfX + 18, sfY - 26, sfW - 36, 78);
+  // Seat cushion
+  g.fillStyle = '#40916c';
+  g.fillRect(sfX + 14, sfY + 40, sfW - 28, 48);
+  // Armrests
+  g.fillStyle = '#1b4332';
+  g.fillRect(sfX, sfY + 14, 28, 86);
+  g.fillRect(sfX + sfW - 28, sfY + 14, 28, 86);
+  // Sofa legs
+  g.fillStyle = '#3b2415';
+  g.fillRect(sfX + 14, sfY + 98, 12, 22);
+  g.fillRect(sfX + sfW - 26, sfY + 98, 12, 22);
+
+  // Adriano sitting on the sofa (using CHARACTERS[0] colors)
+  const ad = CHARACTERS[0];
+  const ax = sfX + sfW * 0.48;
+  const ay = sfY + 48;
+  // Pants / legs seated
+  g.fillStyle = ad.pantsColor || '#2c3e50';
+  g.fillRect(ax - 24, ay + 12, 20, 44);
+  g.fillRect(ax + 4, ay + 12, 20, 44);
+  // Shoes
+  g.fillStyle = '#1e1e24';
+  g.fillRect(ax - 28, ay + 52, 24, 10);
+  g.fillRect(ax + 4, ay + 52, 24, 10);
+  // Torso / shirt
+  g.fillStyle = ad.shirtColor || '#e94560';
+  g.fillRect(ax - 26, ay - 38, 52, 54);
+  // Head
+  g.fillStyle = ad.skinColor || '#f5cba7';
+  g.beginPath();
+  g.arc(ax, ay - 60, 22, 0, Math.PI * 2);
+  g.fill();
+  // Hair
+  g.fillStyle = ad.hairColor || '#3d2b1f';
+  g.beginPath();
+  g.arc(ax, ay - 66, 22, Math.PI, Math.PI * 2);
+  g.fill();
+  // Face (clearly visible when newspaper lowers)
+  g.fillStyle = '#1a1a1a';
+  g.beginPath();
+  g.arc(ax - 7, ay - 62, 3, 0, Math.PI * 2);
+  g.arc(ax + 7, ay - 62, 3, 0, Math.PI * 2);
+  g.fill();
+  // Surprised / determined mouth when lowering paper
+  g.strokeStyle = '#5c2c16';
+  g.lineWidth = 2.5;
+  g.beginPath();
+  if (paperLowerFrac > 0.4) {
+    g.arc(ax, ay - 49, 5, 0, Math.PI * 2);
+  } else {
+    g.moveTo(ax - 6, ay - 50);
+    g.lineTo(ax + 6, ay - 50);
+  }
+  g.stroke();
+
+  // Newspaper held by Adriano (high in front of face in scene 1, lowered in scene 3)
+  const paperY = (ay - 74) + paperLowerFrac * 68;
+  const paperH = 66 - paperLowerFrac * 22;
+  g.fillStyle = '#f2ead3';
+  g.fillRect(ax - 46, paperY, 92, paperH);
+  g.strokeStyle = '#b7ab8a';
+  g.lineWidth = 2;
+  g.strokeRect(ax - 46, paperY, 92, paperH);
+  g.fillStyle = '#222';
+  g.font = 'bold 9px Georgia, serif';
+  g.textAlign = 'center';
+  g.fillText('CSIGA', ax, paperY + 14);
+  g.font = 'bold 7px Georgia, serif';
+  g.fillText('STOCKMARKET', ax, paperY + 24);
+  // Hands holding the sides of the paper
+  g.fillStyle = ad.skinColor || '#f5cba7';
+  g.beginPath();
+  g.arc(ax - 46, paperY + paperH * 0.55, 6, 0, Math.PI * 2);
+  g.arc(ax + 46, paperY + paperH * 0.55, 6, 0, Math.PI * 2);
+  g.fill();
+
+  // Speech bubble in scene 3
+  if (showBubble) {
+    drawEndBubble(g, ax + 18, ay - 104, 'I need to buy csiga, now!', 1);
+  }
+}
+
+function drawAdrianoNewspaper(g, sceneElapsed, W, H) {
+  // Warm desk/dark vignette behind the close-up newspaper
+  g.fillStyle = '#1b1815';
+  g.fillRect(0, 0, W, H);
+
+  const padX = W * 0.08, padY = H * 0.06;
+  const pw = W - padX * 2, ph = H - padY * 2;
+  g.fillStyle = '#f4ecd8';
+  g.fillRect(padX, padY, pw, ph);
+  g.strokeStyle = '#8c7d5c';
+  g.lineWidth = 4;
+  g.strokeRect(padX, padY, pw, ph);
+
+  // Masthead
+  g.fillStyle = '#1e1b18';
+  g.font = 'bold 34px Georgia, serif';
+  g.textAlign = 'center';
+  g.fillText('THE CSIGA STOCKMARKET', W / 2, padY + 46);
+  g.strokeStyle = '#1e1b18';
+  g.lineWidth = 2;
+  g.beginPath();
+  g.moveTo(padX + 24, padY + 58); g.lineTo(padX + pw - 24, padY + 58);
+  g.moveTo(padX + 24, padY + 63); g.lineTo(padX + pw - 24, padY + 63);
+  g.stroke();
+
+  // Left & right columns of scrambled newsprint text
+  const scrambleLines = [
+    'XQRV LPKM 84.2% TZN', 'BRKT WZPLM QNVDX', 'CSG-IDX +912.4 PTS',
+    'KLMN PRSTV ZXQWB', 'HJKF DGLPQ MNRST', 'VWXY ZABCD EFGHI',
+    'QWRT YPSDF GHKLZ', 'MNBV CXZAS DFGHJ', 'PLOK IJUHY GTFRE'
+  ];
+  g.textAlign = 'left';
+  const drawColumn = (cx, cy, cw) => {
+    g.fillStyle = '#2d2924';
+    g.font = 'bold 12px monospace';
+    g.fillText('MKT BRF // XQ-9', cx, cy);
+    g.font = '11px monospace';
+    g.fillStyle = '#4a4339';
+    for (let i = 0; i < scrambleLines.length; i++) {
+      g.fillText(scrambleLines[i], cx, cy + 20 + i * 18);
+      g.fillStyle = 'rgba(60,52,42,0.22)';
+      g.fillRect(cx, cy + 25 + i * 18, cw * (0.65 + (i % 3) * 0.12), 4);
+      g.fillStyle = '#4a4339';
+    }
+  };
+  drawColumn(padX + 26, padY + 96, pw * 0.21);
+  drawColumn(padX + pw * 0.76, padY + 96, pw * 0.20);
+
+  // Center main article: CSIGA INFLATION & RISING PRICES GRAPH
+  const gx = padX + pw * 0.26, gy = padY + 84;
+  const gw = pw * 0.47, gh = ph - 118;
+  g.fillStyle = '#fff9ea';
+  g.fillRect(gx, gy, gw, gh);
+  g.strokeStyle = '#c0392b';
+  g.lineWidth = 3;
+  g.strokeRect(gx, gy, gw, gh);
+
+  g.fillStyle = '#c0392b';
+  g.font = 'bold 22px Georgia, serif';
+  g.textAlign = 'center';
+  g.fillText('CSIGA INFLATION SUPER HIGH!', gx + gw / 2, gy + 32);
+  g.fillStyle = '#222';
+  g.font = 'bold 14px sans-serif';
+  g.fillText('CSIGA PRICES GOING UP FAST ▲', gx + gw / 2, gy + 54);
+
+  // Graph plot area
+  const px = gx + 42, py = gy + 74, plotW = gw - 68, plotH = gh - 116;
+  g.strokeStyle = 'rgba(0,0,0,0.12)';
+  g.lineWidth = 1;
+  for (let r = 0; r <= 4; r++) {
+    const yy = py + (plotH * r) / 4;
+    g.beginPath(); g.moveTo(px, yy); g.lineTo(px + plotW, yy); g.stroke();
+  }
+  // Axes
+  g.strokeStyle = '#222';
+  g.lineWidth = 2.5;
+  g.beginPath();
+  g.moveTo(px, py); g.lineTo(px, py + plotH); g.lineTo(px + plotW, py + plotH);
+  g.stroke();
+
+  // Animated skyrocketing price curve
+  const prog = Math.min(1, sceneElapsed / 2200);
+  const pts = [
+    [0.00, 0.90], [0.16, 0.84], [0.30, 0.78], [0.46, 0.66],
+    [0.62, 0.50], [0.76, 0.30], [0.88, 0.14], [1.00, 0.04]
+  ];
+  g.strokeStyle = '#e74c3c';
+  g.lineWidth = 4;
+  g.beginPath();
+  const maxIdx = Math.max(1, Math.floor(prog * (pts.length - 1)));
+  for (let i = 0; i <= maxIdx; i++) {
+    const x = px + pts[i][0] * plotW;
+    const y = py + pts[i][1] * plotH;
+    if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+  }
+  g.stroke();
+  if (prog > 0.75) {
+    const ex = px + plotW, ey = py + pts[pts.length - 1][1] * plotH;
+    g.fillStyle = '#e74c3c';
+    g.font = 'bold 16px sans-serif';
+    g.textAlign = 'right';
+    g.fillText('▲ +420%!', ex - 4, ey + 22);
+  }
+  g.fillStyle = '#555';
+  g.font = '11px sans-serif';
+  g.textAlign = 'center';
+  g.fillText('TIME →', px + plotW / 2, py + plotH + 22);
+}
+
+function renderAdrianoIntro(g, elapsed, duration, W, H) {
+  // 0..3000ms: living room sofa + telly + reading newspaper
+  // 3000..6800ms: close-up of CSIGA STOCKMARKET newspaper + inflation graph
+  // 6800..9300ms: back to sofa, Adriano lowers paper, "I need to buy csiga, now!"
+  // 9300..10500ms: montage iris/zoom-out disappear into the game
+  if (elapsed < 3000) {
+    drawAdrianoLivingRoom(g, elapsed, W, H, 0, false);
+  } else if (elapsed < 6800) {
+    drawAdrianoNewspaper(g, elapsed - 3000, W, H);
+  } else if (elapsed < 9300) {
+    const local = elapsed - 6800;
+    const lowerFrac = Math.min(1, local / 600);
+    drawAdrianoLivingRoom(g, elapsed, W, H, lowerFrac, local > 450);
+  } else {
+    // Montage disappear: scene shrinks/spins out with a bright flash into gameplay
+    const m = Math.min(1, (elapsed - 9300) / Math.max(1, duration - 9300));
+    g.fillStyle = '#0d0f18';
+    g.fillRect(0, 0, W, H);
+    g.save();
+    g.translate(W / 2, H / 2);
+    g.scale(Math.max(0.01, 1 - m * 0.92), Math.max(0.01, 1 - m * 0.92));
+    g.rotate(m * 0.35);
+    g.translate(-W / 2, -H / 2);
+    g.globalAlpha = Math.max(0, 1 - m);
+    drawAdrianoLivingRoom(g, elapsed, W, H, 1, true);
+    g.restore();
+    if (m > 0.7) {
+      g.fillStyle = `rgba(255,255,255,${((m - 0.7) / 0.3) * 0.6})`;
+      g.fillRect(0, 0, W, H);
+    }
+  }
+}
+
+const CHAR_INTROS = [
+  { duration: 10500, render: renderAdrianoIntro }, // 0: Adriano
+  null, // 1: Pali (to be added later)
+  null, // 2: Attis (to be added later)
+  null, // 3: Gyurka (to be added later)
+  null, // 4: Miki (to be added later)
+  null  // 5: Sanyi (to be added later)
+];
+
+function maybeStartCharIntro(charIdx) {
+  const def = CHAR_INTROS[charIdx];
+  if (!def || charIntroPlayed[charIdx] || activeBonus[charIdx] >= 0) return false;
+  charIntroPlayed[charIdx] = true;
+  activeCharIntro = { charIdx, elapsed: 0, duration: def.duration, def };
+  gameState = 'charintro';
+  resetControlState();
+  stopHints();
+  document.getElementById('game-hud').classList.add('hidden');
+  document.getElementById('touch-controls').classList.add('hidden');
+  document.getElementById('action-buttons').classList.add('hidden');
+  const skipBtn = document.getElementById('intro-skip-btn');
+  if (skipBtn) skipBtn.classList.remove('hidden');
+  return true;
+}
+
+function finishCharIntro() {
+  if (!activeCharIntro) return;
+  activeCharIntro = null;
+  const skipBtn = document.getElementById('intro-skip-btn');
+  if (skipBtn) skipBtn.classList.add('hidden');
+  gameState = 'gameplay';
+  resetControlState();
+  document.getElementById('game-hud').classList.remove('hidden');
+  showTouchControls();
+  document.getElementById('action-buttons').classList.remove('hidden');
+  startHints();
+}
+
+function cancelCharIntro() {
+  activeCharIntro = null;
+  const skipBtn = document.getElementById('intro-skip-btn');
+  if (skipBtn) skipBtn.classList.add('hidden');
+}
+
 function switchCharacter(idx) {
   if (completed[idx]) return;
   enterCharacterStage(idx);
@@ -6186,8 +6544,10 @@ function enterCharacterStage(idx) {
   updateComboDisplay();
   updateRelicDisplay();
   updateWeaponBtn();
-  startHints();
   playMusicForChar(idx); // each stage carries its own tune
+  if (!maybeStartCharIntro(idx)) {
+    startHints();
+  }
 }
 
 // --- Bonus mission selector popup ---
@@ -6564,6 +6924,10 @@ function stopHints() {
 let cheatBuffer = '';
 function setupInput() {
   document.addEventListener('keydown', e => {
+    if (gameState === 'charintro') {
+      if (e.code === 'Space') { e.preventDefault(); finishCharIntro(); }
+      return;
+    }
     if ((e.code === 'KeyP' || e.code === 'Escape') && (gameState === 'gameplay' || gameState === 'paused' || gameState === 'bonusminigame')) {
       if (bonusPopupFor >= 0) closeBonusSelector(); // ESC/P closes the bonus selector first
       else togglePause();
@@ -6981,6 +7345,22 @@ function gameLoop(time) {
       if (activeMiniGame === mg) {
         mg.render(time, false);
         drawSkinToast();
+      }
+    }
+  } else if (gameState === 'charintro' && activeCharIntro) {
+    activeCharIntro.elapsed += dt;
+    if (activeCharIntro.elapsed >= activeCharIntro.duration) {
+      finishCharIntro();
+      render(time);
+    } else {
+      activeCharIntro.def.render(ctx, activeCharIntro.elapsed, activeCharIntro.duration, W, H);
+      if (!isMobile) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(255,255,255,0.75)';
+        ctx.font = 'bold 13px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Press SPACE to skip', W / 2, H - 18);
+        ctx.restore();
       }
     }
   } else if (gameState === 'gameplay' && bonusPopupFor < 0) {
@@ -8641,6 +9021,7 @@ function togglePause() {
 function quitToMainMenu() {
   gameState = 'intro';
   bonusAutoSwitchPending = false; // leaving to menus cancels any deferred auto-switch
+  cancelCharIntro();
   closeBonusSelector(); // never leave the bonus popup open into the menus
   cleanupMiniGame(); // tear down any running mini-game engine
   stopHints();
@@ -8669,6 +9050,8 @@ function selectDifficulty(diff) {
   bonusDone = BONUS_MISSIONS.map(list => list.map(() => false));
   activeBonus = [-1,-1,-1,-1,-1,-1];
   bonusAutoSwitchPending = false; // fresh difficulty: no deferred auto-switch
+  charIntroPlayed = [false,false,false,false,false,false];
+  cancelCharIntro();
   closeBonusSelector();
   cleanupMiniGame(); // a difficulty switch abandons any running mini-game
   if (resumeSave) loadProgress(); // continue: resume saved mission progress
@@ -8699,8 +9082,10 @@ function selectDifficulty(diff) {
   updateHeartsDisplay();
   updateComboDisplay();
   updateRelicDisplay();
-  startHints();
   playMusicForChar(currentChar); // stage music starts with the difficulty click
+  if (!maybeStartCharIntro(currentChar)) {
+    startHints();
+  }
 }
 
 function updateLivesDisplay() {
@@ -9015,6 +9400,8 @@ function init() {
   document.getElementById('resume-btn').addEventListener('click', () => { sfxClick(); togglePause(); });
   document.getElementById('pause-btn').addEventListener('click', () => { sfxClick(); togglePause(); });
   document.getElementById('bonus-close-btn').addEventListener('click', () => { sfxClick(); closeBonusSelector(); });
+  const introSkipBtn = document.getElementById('intro-skip-btn');
+  if (introSkipBtn) introSkipBtn.addEventListener('click', () => { sfxClick(); finishCharIntro(); });
   document.getElementById('mute-btn').addEventListener('click', () => toggleMute());
   updateMuteBtn();
   document.getElementById('pause-mainmenu-btn').addEventListener('click', () => { sfxClick(); quitToMainMenu(); });

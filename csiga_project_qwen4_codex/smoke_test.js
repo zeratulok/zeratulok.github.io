@@ -698,6 +698,27 @@ const testScript = `
     if (gameState !== 'intro') throw new Error('should be back at the intro');
   });
 
+  await step('character intros: Adriano plays 4 scenes + skips cleanly, no-intro chars start directly', async function () {
+    gameState = 'gameplay';
+    charIntroPlayed = [false, false, false, false, false, false];
+    activeBonus = [-1, -1, -1, -1, -1, -1];
+    // Pali has no intro -> starts gameplay directly
+    if (maybeStartCharIntro(1)) throw new Error('Pali should not start an intro');
+    if (gameState !== 'gameplay') throw new Error('gameState should remain gameplay when no intro');
+    // Adriano has an intro -> enters charintro, renders all 4 beats, finishes into gameplay
+    if (!maybeStartCharIntro(0)) throw new Error('Adriano should start an intro');
+    if (gameState !== 'charintro' || !activeCharIntro) throw new Error('should be in charintro');
+    if (document.getElementById('intro-skip-btn').classList.contains('hidden')) throw new Error('skip button should be visible');
+    for (const ms of [500, 3500, 7500, 9900]) {
+      activeCharIntro.def.render(ctx, ms, activeCharIntro.duration, W, H);
+    }
+    finishCharIntro();
+    if (gameState !== 'gameplay' || activeCharIntro !== null) throw new Error('finishCharIntro did not return to gameplay');
+    if (!document.getElementById('intro-skip-btn').classList.contains('hidden')) throw new Error('skip button should hide after finish');
+    // Second entry in same playthrough does not replay
+    if (maybeStartCharIntro(0)) throw new Error('intro should not replay twice in one playthrough');
+  });
+
   // The hint chain reschedules itself forever (the inner 1600ms rotate timer
   // is not tracked by stopHints); stop, wait past that window, and stop again
   // so no timer keeps the test process alive after the assertions are done.
