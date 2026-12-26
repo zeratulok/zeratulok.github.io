@@ -14,6 +14,8 @@ All sounds in this folder are free to use under their respective licenses
   https://opengameart.org/content/12-coin-sound-effects
 - Scream: Liberated Pixel Cup, "High pitch scream sounds (2)" by pauliuw (CC0).
   https://lpc.opengameart.org/content/high-pitch-scream-sounds2
+- Boost: Pixabay, "Boost" by freesound_community (Pixabay Content License).
+  https://pixabay.com/sound-effects/film-special-effects-boost-100537/
 
 ## Stage music
 
@@ -35,8 +37,10 @@ attribution required:
   https://pixabay.com/music/video-games-run-and-catch-x27em-full-version-retro-platform-game-music-442980/
 - End scene (Trabant pub): "A Video Game" by moodmode
   https://pixabay.com/music/video-games-a-video-game-248444/
-- End scene winter version (Trabant pub, December / winter theme): "Christmas" by Sub_Clair
+- End scene winter version (Trabant pub, December-January winter theme): "Christmas" by Sub_Clair
   https://pixabay.com/music/christmas-christmas-640379/
+- Wimbledon bonus road trip: "Racing" by Kulakovka
+  https://pixabay.com/music/action-racing-281126/
 
 ## File map
 
@@ -78,6 +82,8 @@ attribution required:
 | music_miki.mp3 | Pixabay "8-bit Arcade Mode" by moodmode (Content License) | Miki stage music (looped) |
 | music_sanyi.mp3 | Pixabay "Run And Catch 'em" by kaazoom (Content License) | Sanyi stage music (looped) |
 | music_endgame.mp3 | Pixabay "A Video Game" by moodmode (Content License) | Trabant pub end scene music (looped) |
-| music_endgame_christmas.mp3 | Pixabay "Christmas" by Sub_Clair (Content License) | Trabant pub end scene music, winter (December) theme (looped) |
+| music_endgame_christmas.mp3 | Pixabay "Christmas" by Sub_Clair (Content License) | Trabant pub end scene music, winter (December-January) theme (looped) |
+| music_wimbledon.mp3 | Pixabay "Racing" by Kulakovka (Content License) | Wimbledon bonus road trip music (looped) |
+| boost.mp3 | Pixabay "Boost" by freesound_community (Content License) | boost burst activation |
 
 All files were converted to MP3 (ffmpeg) from the original pack formats.

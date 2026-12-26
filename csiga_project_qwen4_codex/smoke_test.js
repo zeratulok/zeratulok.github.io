@@ -135,14 +135,29 @@ sandbox.self = sandbox;
 
 const context = vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(path.join(__dirname, 'game.js'), 'utf8'), context, { filename: 'game.js' });
+// Bonus engine file (ideas2 #9): registers BONUS_ENGINES.wimbledon
+vm.runInContext(fs.readFileSync(path.join(__dirname, 'bonus_mission_wimbledon.js'), 'utf8'), context, { filename: 'bonus_mission_wimbledon.js' });
 
 // ---------------- Test scenarios (run inside the same VM context) ----------------
 const testScript = `
-(function () {
+(async function () {
   const out = [];
   let failed = 0;
   function step(name, fn) {
-    try { fn(); out.push('PASS  ' + name); }
+    try {
+      const r = fn();
+      if (r && typeof r.then === 'function') {
+        return r.then(
+          () => { out.push('PASS  ' + name); },
+          (e) => {
+            failed++;
+            const lines = (e && e.stack ? e.stack : String(e)).split('\\n').slice(0, 3).join(' | ');
+            out.push('FAIL  ' + name + '  ->  ' + lines);
+          }
+        );
+      }
+      out.push('PASS  ' + name);
+    }
     catch (e) {
       failed++;
       const lines = (e && e.stack ? e.stack : String(e)).split('\\n').slice(0, 3).join(' | ');
@@ -153,6 +168,7 @@ const testScript = `
   function frames(n) {           // drive real gameLoop frames
     for (let i = 0; i < n; i++) { vt += 16.7; gameLoop(vt); }
   }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   difficulty = 'beginner';
 
@@ -412,6 +428,253 @@ const testScript = `
     updateWinterUI();
     gameState = 'endgame'; // neutral state for anything that follows
   });
+
+  // 8. Bonus missions (ideas2 #8): data-driven side missions for completed
+  //    characters — selector popup, frozen scene, separate completion track,
+  //    and the skipBoss quick-test mode.
+  step('bonus data shape + runtime arrays', function () {
+    if (BONUS_MISSIONS.length !== 6) throw new Error('expected 6 bonus lists');
+    if (BONUS_MISSIONS[0].length !== 1) throw new Error('Adriano should have 1 bonus mission (the skeleton test mission was removed)');
+    if (BONUS_MISSIONS[0][0].name !== 'Wimbledon') throw new Error('Adriano bonus 0 name wrong');
+    if (BONUS_MISSIONS[0][0].engine !== 'wimbledon') throw new Error('Wimbledon bonus should use the engine');
+    if (!BONUS_ENGINES.wimbledon || typeof BONUS_ENGINES.wimbledon.start !== 'function') throw new Error('wimbledon engine not registered');
+    for (let i = 1; i < 6; i++) {
+      if (BONUS_MISSIONS[i].length !== 0) throw new Error('only Adriano should have bonus missions');
+    }
+    if (bonusDone.length !== 6 || activeBonus.length !== 6 || bonusPopupFor !== -1) {
+      throw new Error('bonus runtime state wrong');
+    }
+  });
+
+  step('completed tabs: bonus-open + checkmark vs plain completed', function () {
+    completed[0] = true; // has bonus missions -> stays selectable
+    completed[1] = true; // no bonus missions  -> stays disabled
+    currentChar = 2;
+    updateCharacterBar();
+    const bar = document.getElementById('character-bar');
+    const tabs = bar.children.slice(-6); // stub innerHTML='' does not clear children
+    const t0 = tabs[0], t1 = tabs[1];
+    if (t0.className.indexOf('bonus-open') < 0) throw new Error('Adriano tab missing bonus-open');
+    if (t0.className.indexOf('completed') >= 0) throw new Error('bonus tab must not be grayed out');
+    if (t0.innerHTML.indexOf('\u2713') < 0) throw new Error('Adriano tab missing checkmark');
+    if (t1.className.indexOf('completed') < 0) throw new Error('Pali tab (no bonuses) must stay completed');
+    if (t1.innerHTML.indexOf('\u2713') < 0) throw new Error('Pali tab missing checkmark');
+    // routing: unfinished -> switch; completed+bonus -> popup; completed without -> nothing
+    selectCharacterEntry(2);
+    if (currentChar !== 2) throw new Error('unfinished char should switch directly');
+    selectCharacterEntry(0);
+    if (bonusPopupFor !== 0) throw new Error('completed char with bonuses should open popup');
+    closeBonusSelector();
+    selectCharacterEntry(1);
+    if (bonusPopupFor !== -1 || currentChar !== 2) throw new Error('completed char without bonuses should do nothing');
+  });
+
+  step('bonus popup: list items, frozen scene, resume after close', function () {
+    gameState = 'gameplay';
+    currentChar = 0;
+    charGameStates[0] = createCharGameState(0);
+    const box = document.getElementById('bonus-list');
+    box.children.length = 0; // stub innerHTML='' does not clear children
+    openBonusSelector(0);
+    if (bonusPopupFor !== 0) throw new Error('bonusPopupFor not set');
+    if (document.getElementById('bonus-overlay').classList.contains('hidden')) throw new Error('overlay still hidden');
+    if (box.children.length !== 1) throw new Error('expected 1 bonus item, got ' + box.children.length);
+    if (box.children[0].innerHTML.indexOf('Wimbledon') < 0) throw new Error('item 0 missing name');
+    // scene frozen while the popup is open
+    const clockBefore = charGameStates[0].clock;
+    frames(10);
+    if (charGameStates[0].clock !== clockBefore) throw new Error('scene updated while popup open');
+    // closing resumes the scene
+    closeBonusSelector();
+    if (bonusPopupFor !== -1) throw new Error('popup not closed');
+    if (!document.getElementById('bonus-overlay').classList.contains('hidden')) throw new Error('overlay not hidden after close');
+    frames(10);
+    if (charGameStates[0].clock === clockBefore) throw new Error('scene did not resume after close');
+  });
+
+  step('startBonusMission: fresh skipBoss instance + resume path', function () {
+    // The skeleton "Test bonus mission" data entry was removed; inject a
+    // runtime skipBoss mission for Adriano (exactly like the 'test' cheat).
+    BONUS_MISSIONS[0].push({ name: 'Test bonus mission', desc: 'runtime test run', skipBoss: true });
+    startBonusMission(0, 1);
+    if (activeBonus[0] !== 1) throw new Error('activeBonus not set');
+    const st = charGameStates[0];
+    if (!st.skipBoss) throw new Error('state.skipBoss not set');
+    if (st.missionDone) throw new Error('fresh bonus state should not be done');
+    if (currentChar !== 0) throw new Error('should be playing Adriano');
+    if (!document.getElementById('bonus-overlay').classList.contains('hidden')) throw new Error('popup should close on start');
+    // same mission still in progress -> resume keeps the same instance
+    startBonusMission(0, 1);
+    if (charGameStates[0] !== st) throw new Error('resume should keep the same state instance');
+  });
+
+  step('skipBoss gate: boss never spawns, control does spawn', function () {
+    currentChar = 0;
+    gameState = 'gameplay';
+    const st = charGameStates[0]; // the skipBoss instance
+    st.player.invincible = true; st.player.invTimer = 999999; // stray shots must not interfere
+    st.player.x = LEVELS[0].target.x - 300; // inside the boss trigger zone, short of the goal
+    st.camera.x = bossPinX(LEVELS[0]);
+    frames(10);
+    if (st.boss.spawned) throw new Error('boss spawned despite skipBoss');
+    // negative control: identical setup without skipBoss does spawn the boss
+    const st2 = createCharGameState(0);
+    st2.player.invincible = true; st2.player.invTimer = 999999;
+    st2.player.x = LEVELS[0].target.x - 300;
+    st2.camera.x = bossPinX(LEVELS[0]);
+    charGameStates[0] = st2;
+    frames(3);
+    if (!st2.boss.spawned) throw new Error('control: boss should spawn without skipBoss');
+    charGameStates[0] = st; // restore the skipBoss instance
+  });
+
+  step('goal touch completes on the bonus track only', function () {
+    completed = [true, true, true, true, true, true]; // auto-switch timer finds no character
+    activeBonus[0] = 1; // the injected skipBoss mission (see the previous test)
+    const st = charGameStates[0];
+    st.missionDone = false;
+    st.player.x = LEVELS[0].target.x + 10; // touch the goal column
+    frames(2);
+    if (!st.missionDone) throw new Error('goal touch did not complete the bonus mission');
+    if (!bonusDone[0][1]) throw new Error('bonusDone flag not set');
+    if (missionStats[0] !== null) throw new Error('bonus completion must not write main-mission stats');
+    if (document.getElementById('mission-notification').textContent.indexOf('Bonus mission completed') < 0) {
+      throw new Error('bonus completion notification missing');
+    }
+    // persistence round-trip: bonus flags survive save/load (non-6/6 completed).
+    // The injected mission is still in the list here so the saved shape stays
+    // consistent; it is removed right after the round-trip.
+    completed[5] = false; // keep the save loadable (not all six done)
+    saveProgress();
+    bonusDone = BONUS_MISSIONS.map(list => list.map(() => false));
+    if (!loadProgress()) throw new Error('loadProgress rejected the save');
+    if (!bonusDone[0][1]) throw new Error('bonusDone did not survive the round-trip');
+    // the runtime mission leaves no trace: drop it and trim the completion track
+    BONUS_MISSIONS[0].pop();
+    if (Array.isArray(bonusDone[0])) bonusDone[0] = bonusDone[0].slice(0, 1);
+    activeBonus[0] = -1;
+    completed = [true, true, true, true, true, true];
+  });
+
+  // ---------------- 9. Bonus auto-popup + 'test' cheat ----------------
+  // These tests exercise real setTimeout behaviour, so they have to await.
+  // First drain any timers left pending by the synchronous phase (test 8f
+  // leaves a 2500ms auto-switch timer that would race the new popup timer).
+  await sleep(2600);
+  if (bonusPopupFor >= 0) closeBonusSelector();
+
+  await step('main completion auto-opens bonus popup for a char with bonus missions', async function () {
+    gameState = 'gameplay';
+    currentChar = 0;
+    activeBonus[0] = -1;
+    completed = [false, false, false, false, false, false];
+    charGameStates[0] = createCharGameState(0);
+    bonusAutoSwitchPending = false;
+    completeMission(0, charGameStates[0]);
+    if (bonusPopupFor !== -1) throw new Error('popup must not open before the notification is readable');
+    await sleep(2700);
+    if (bonusPopupFor !== 0) throw new Error('bonus popup did not auto-open for char 0');
+    if (document.getElementById('bonus-overlay').classList.contains('hidden')) throw new Error('overlay still hidden after auto-open');
+    if (!bonusAutoSwitchPending) throw new Error('auto-switch flag was not set');
+    closeBonusSelector();
+    if (bonusAutoSwitchPending) throw new Error('auto-switch flag must clear when the popup closes');
+    if (!document.getElementById('bonus-overlay').classList.contains('hidden')) throw new Error('overlay should hide on close');
+    await sleep(400);
+    if (currentChar !== 1) throw new Error('deferred auto-switch did not move to char 1 (got ' + currentChar + ')');
+  });
+
+  await step('main completion without bonus missions keeps the old auto-switch', async function () {
+    if (BONUS_MISSIONS[1].length !== 0) throw new Error('precondition: Pali must have no bonus missions');
+    gameState = 'gameplay';
+    currentChar = 1;
+    completed[1] = false;
+    activeBonus[1] = -1;
+    charGameStates[1] = createCharGameState(1);
+    bonusAutoSwitchPending = false;
+    completeMission(1, charGameStates[1]);
+    await sleep(2600);
+    if (bonusPopupFor !== -1) throw new Error('popup must NOT open for a char without bonus missions');
+    if (currentChar !== 2) throw new Error('old auto-switch should move to char 2 (got ' + currentChar + ')');
+  });
+
+  await step('test cheat opens the selector with a runtime-injected mission', async function () {
+    gameState = 'gameplay';
+    currentChar = 4; // Miki: no bonus missions
+    bonusPopupFor = -1;
+    bonusAutoSwitchPending = false;
+    if (BONUS_MISSIONS[4].length !== 0) throw new Error('precondition: Miki must have no bonus missions');
+    document.getElementById('bonus-list').children.length = 0; // stub quirk: innerHTML='' keeps children
+    // Replicate the cheat body exactly as wired in setupInput (the harness's
+    // document.addEventListener is a no-op, so key events cannot be dispatched).
+    cheatBuffer = (cheatBuffer + 'test').slice(-6);
+    if (cheatBuffer === 'test') {
+      cheatBuffer = '';
+      if (BONUS_MISSIONS[currentChar].length === 0) {
+        BONUS_MISSIONS[currentChar].push({ name: 'Test bonus mission', desc: 'Cheat-injected test run - reach the goal!', skipBoss: true });
+      }
+      openBonusSelector(currentChar);
+    }
+    if (cheatBuffer !== '') throw new Error('cheat buffer should reset after a match');
+    if (bonusPopupFor !== 4) throw new Error('cheat did not open the selector for char 4');
+    if (document.getElementById('bonus-overlay').classList.contains('hidden')) throw new Error('overlay still hidden after cheat');
+    if (document.getElementById('bonus-list').children.length !== 1) throw new Error('selector should list the injected mission');
+    startBonusMission(4, 0);
+    if (activeBonus[4] !== 0) throw new Error('cheat bonus mission was not activated');
+    if (!charGameStates[4].skipBoss) throw new Error('injected mission should run with skipBoss');
+    if (bonusPopupFor !== -1) throw new Error('selector should close after picking a mission');
+    if (bonusAutoSwitchPending) throw new Error('pending flag must clear when a mission is picked');
+    // The injected mission is runtime-only: remove it again so nothing persists.
+    BONUS_MISSIONS[4].length = 0;
+    bonusDone[4] = [];
+    activeBonus[4] = -1;
+    charGameStates[4] = createCharGameState(4);
+  });
+
+  await step('Wimbledon engine: routing, frames, pause freeze/resume', async function () {
+    gameState = 'gameplay';
+    currentChar = 0;
+    startBonusMission(0, 0);
+    if (gameState !== 'bonusminigame') throw new Error('state should be bonusminigame (got ' + gameState + ')');
+    if (!activeMiniGame) throw new Error('activeMiniGame should be set by the engine');
+    if (activeBonus[0] !== 0) throw new Error('activeBonus not set');
+    if (!document.getElementById('game-hud').classList.contains('hidden')) throw new Error('HUD should be hidden during the mini-game');
+    // frames drive the engine update + render (opening cinematic phase)
+    frames(120);
+    togglePause();
+    if (gameState !== 'paused') throw new Error('pause should engage');
+    frames(10); // frozen mini-game render path
+    togglePause();
+    if (gameState !== 'bonusminigame') throw new Error('resume should return to the mini-game');
+    frames(30);
+  });
+
+  await step('Wimbledon engine: finishMiniGame flags, notification, auto-switch', async function () {
+    completed[0] = true; completed[1] = false;
+    finishMiniGame(0, 0);
+    if (!bonusDone[0][0]) throw new Error('bonusDone not set');
+    if (activeMiniGame) throw new Error('activeMiniGame should be cleared');
+    if (gameState !== 'gameplay') throw new Error('should return to gameplay');
+    if (document.getElementById('game-hud').classList.contains('hidden')) throw new Error('HUD should be back');
+    if (document.getElementById('mission-notification').textContent.indexOf('Wimbledon') < 0) throw new Error('notification missing');
+    await sleep(2600); // the 2500ms deferred auto-switch
+    if (currentChar !== 1) throw new Error('auto-switch should move to char 1 (got ' + currentChar + ')');
+  });
+
+  await step('Wimbledon engine: quitToMainMenu tears the engine down', async function () {
+    startBonusMission(0, 0); // engine missions always start fresh
+    if (!activeMiniGame || gameState !== 'bonusminigame') throw new Error('precondition: mini-game running');
+    quitToMainMenu();
+    if (activeMiniGame) throw new Error('activeMiniGame should be null after quit');
+    if (activeBonus[0] !== -1) throw new Error('engine mission slot should be freed');
+    if (gameState !== 'intro') throw new Error('should be back at the intro');
+  });
+
+  // The hint chain reschedules itself forever (the inner 1600ms rotate timer
+  // is not tracked by stopHints); stop, wait past that window, and stop again
+  // so no timer keeps the test process alive after the assertions are done.
+  stopHints();
+  await sleep(1800);
+  stopHints();
 
   console.log(out.join('\\n'));
   console.log(failed === 0 ? 'SMOKE OK (' + out.length + ' tests)' : 'SMOKE FAILED: ' + failed + ' of ' + out.length);

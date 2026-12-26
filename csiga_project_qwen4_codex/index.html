@@ -19,7 +19,7 @@
   <canvas id="gameCanvas"></canvas>
 
   <!-- Winter menu snowfall overlay: drifts over the intro + difficulty
-       screens when the December theme is active (self-hides otherwise). -->
+       screens when the winter theme is active (self-hides otherwise). -->
   <canvas id="menu-snow" class="hidden"></canvas>
 
   <!-- Loading Screen -->
@@ -54,7 +54,7 @@
           <div class="char-preview"><span class="char-icon">💻</span><span class="char-text"><span class="char-name">Sanyi</span><span class="char-desc">Reach the mainframe</span></span></div>
         </div>
       </div>
-      <p class="credits">Goal images: <a href="https://openclipart.org" target="_blank" rel="noopener">OpenClipart</a> (public domain) · Cartoon snail: <a href="https://commons.wikimedia.org/wiki/File:Animals_-_Snail_--_Smart-Servier.png" target="_blank" rel="noopener">SMART-Servier Medical Art / Laboratoires Servier</a> (CC BY-SA 3.0) · Sounds: <a href="https://kenney.nl/assets" target="_blank" rel="noopener">Kenney audio packs (CC0)</a> · <a href="https://opengameart.org/content/12-coin-sound-effects" target="_blank" rel="noopener">coin sounds (OpenGameArt, CC0)</a> · <a href="https://lpc.opengameart.org/content/high-pitch-scream-sounds2" target="_blank" rel="noopener">scream (LPC/OpenGameArt, CC0)</a> · <a href="https://opengameart.org/content/racing-car-engine-sound-loops" target="_blank" rel="noopener">car engine (OpenGameArt, CC0)</a> · Stage music (Pixabay, Content License): <a href="https://pixabay.com/music/video-games-arcadex-481367/" target="_blank" rel="noopener">Arcadex</a> · <a href="https://pixabay.com/music/video-games-level-vi-274939/" target="_blank" rel="noopener">Level VI</a> · <a href="https://pixabay.com/music/happy-childrens-tunes-gameotoon-481311/" target="_blank" rel="noopener">GameOtoon</a> · <a href="https://pixabay.com/music/video-games-8-bit-retro-522443/" target="_blank" rel="noopener">8-Bit Retro</a> · <a href="https://pixabay.com/music/video-games-8-bit-arcade-mode-158814/" target="_blank" rel="noopener">8-bit Arcade Mode</a> · <a href="https://pixabay.com/music/video-games-run-and-catch-x27em-full-version-retro-platform-game-music-442980/" target="_blank" rel="noopener">Run And Catch 'em</a> · End scene music: <a href="https://pixabay.com/music/video-games-a-video-game-248444/" target="_blank" rel="noopener">A Video Game</a> · Winter end scene (December): <a href="https://pixabay.com/music/christmas-christmas-640379/" target="_blank" rel="noopener">Christmas by Sub_Clair</a></p>
+      <p class="credits">Goal images: <a href="https://openclipart.org" target="_blank" rel="noopener">OpenClipart</a> (public domain) · Cartoon snail: <a href="https://commons.wikimedia.org/wiki/File:Animals_-_Snail_--_Smart-Servier.png" target="_blank" rel="noopener">SMART-Servier Medical Art / Laboratoires Servier</a> (CC BY-SA 3.0) · Sounds: <a href="https://kenney.nl/assets" target="_blank" rel="noopener">Kenney audio packs (CC0)</a> · <a href="https://opengameart.org/content/12-coin-sound-effects" target="_blank" rel="noopener">coin sounds (OpenGameArt, CC0)</a> · <a href="https://lpc.opengameart.org/content/high-pitch-scream-sounds2" target="_blank" rel="noopener">scream (LPC/OpenGameArt, CC0)</a> · <a href="https://opengameart.org/content/racing-car-engine-sound-loops" target="_blank" rel="noopener">car engine (OpenGameArt, CC0)</a> · Boost: <a href="https://pixabay.com/sound-effects/film-special-effects-boost-100537/" target="_blank" rel="noopener">Boost by freesound_community (Pixabay)</a> · Stage music (Pixabay, Content License): <a href="https://pixabay.com/music/video-games-arcadex-481367/" target="_blank" rel="noopener">Arcadex</a> · <a href="https://pixabay.com/music/video-games-level-vi-274939/" target="_blank" rel="noopener">Level VI</a> · <a href="https://pixabay.com/music/happy-childrens-tunes-gameotoon-481311/" target="_blank" rel="noopener">GameOtoon</a> · <a href="https://pixabay.com/music/video-games-8-bit-retro-522443/" target="_blank" rel="noopener">8-Bit Retro</a> · <a href="https://pixabay.com/music/video-games-8-bit-arcade-mode-158814/" target="_blank" rel="noopener">8-bit Arcade Mode</a> · <a href="https://pixabay.com/music/video-games-run-and-catch-x27em-full-version-retro-platform-game-music-442980/" target="_blank" rel="noopener">Run And Catch 'em</a> · End scene music: <a href="https://pixabay.com/music/video-games-a-video-game-248444/" target="_blank" rel="noopener">A Video Game</a> · Winter end scene (December-January): <a href="https://pixabay.com/music/christmas-christmas-640379/" target="_blank" rel="noopener">Christmas by Sub_Clair</a> · Wimbledon road trip music: <a href="https://pixabay.com/music/action-racing-281126/" target="_blank" rel="noopener">Racing by Kulakovka</a></p>
     </div>
   </div>
 
@@ -180,7 +180,18 @@
       <p class="pause-hint">P or ESC to resume</p>
     </div>
   </div>
+  <!-- Bonus mission selector: opened by clicking a completed character's tab -->
+  <div id="bonus-overlay" class="hidden">
+    <div class="pause-panel bonus-panel">
+      <h2 class="pause-title" id="bonus-title">BONUS MISSIONS</h2>
+      <p class="bonus-sub" id="bonus-sub"></p>
+      <div id="bonus-list" class="bonus-list"></div>
+      <button id="bonus-close-btn" class="btn-ghost">Back</button>
+      <p class="pause-hint">P or ESC to close</p>
+    </div>
+  </div>
 </div>
 <script src="game.js"></script>
+<script src="bonus_mission_wimbledon.js"></script>
 </body>
 </html>

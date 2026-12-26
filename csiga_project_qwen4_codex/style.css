@@ -90,6 +90,10 @@ body { overflow: hidden; background: #1a1a2e; font-family: 'Segoe UI', Tahoma, G
 .char-tab .tab-status { font-size: 0.7rem; color: #e94560; }
 .char-tab.completed .tab-status { color: #888; }
 .char-tab .tab-status .tab-stars { color: #ffd700; letter-spacing: 1px; text-shadow: 0 0 6px rgba(255,215,0,0.5); }
+.char-tab .tab-check { color: #2ecc71; font-weight: 700; font-size: 0.95rem; text-shadow: 0 0 6px rgba(46,204,113,0.55); }
+.char-tab.completed .tab-check { color: #9aa0a6; text-shadow: none; }
+.char-tab.bonus-open { border-color: rgba(255,215,0,0.45); }
+.char-tab.bonus-open:hover { border-color: #ffd700; background: rgba(255,215,0,0.12); }
 
 #score-display { position: absolute; top: calc(10px + env(safe-area-inset-top, 0px)); right: calc(15px + env(safe-area-inset-right, 0px)); background: rgba(0,0,0,0.6); padding: 8px 16px; border-radius: 8px; color: #eee; font-size: 1rem; pointer-events: auto; backdrop-filter: blur(5px); }
 #score-value { color: #e94560; font-weight: bold; }
@@ -204,6 +208,16 @@ body { overflow: hidden; background: #1a1a2e; font-family: 'Segoe UI', Tahoma, G
 .pause-row input[type="range"] { width: 140px; accent-color: #e94560; }
 .pause-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: #e94560; }
 .pause-hint { color: #888; font-size: 0.8rem; margin: 0; }
+#bonus-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: rgba(8,10,22,0.72); backdrop-filter: blur(3px); z-index: 150; overflow-y: auto; }
+.bonus-panel { min-width: 320px; max-width: 90vw; }
+.bonus-sub { font-size: 0.8rem; color: #aab; margin: 0; }
+.bonus-list { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+.bonus-item { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; background: rgba(255,255,255,0.06); border: 2px solid rgba(255,255,255,0.18); border-radius: 10px; padding: 10px 14px; color: #eee; cursor: pointer; font-size: 0.9rem; transition: all 0.2s; font-family: inherit; }
+.bonus-item:hover { border-color: #e94560; background: rgba(233,69,96,0.15); }
+.bonus-item.done { border-color: rgba(46,204,113,0.5); }
+.bonus-item.done .bonus-item-name { color: #2ecc71; }
+.bonus-item-name { font-weight: 700; }
+.bonus-item-desc { font-size: 0.75rem; color: #99a; }
 .save-note { color: #ffd700; font-size: 0.85rem; margin: 10px 0 0; text-align: center; text-shadow: 0 0 8px rgba(255,215,0,0.4); }
 
 /* Responsive — mobile layout is CLASS-driven, not width-driven: game.js sets

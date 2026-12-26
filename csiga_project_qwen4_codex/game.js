@@ -158,7 +158,8 @@ const SFX_FILES = {
   pickup_ally: 'sounds/pickup_ally.mp3',
   pickup_vehicle: 'sounds/pickup_vehicle.mp3',
   coin: 'sounds/coin.mp3',
-  enemy_shoot: 'sounds/enemy_shoot.mp3'
+  enemy_shoot: 'sounds/enemy_shoot.mp3',
+  boost: 'sounds/boost.mp3'
 };
 const SFX_GAIN = {
   shoot: 0.8, ally_shoot: 0.6, dodge: 0.7, hit: 0.8, enemy_die: 0.8, scream: 0.9,
@@ -167,7 +168,7 @@ const SFX_GAIN = {
   mission: 0.9, phase2: 0.7, click: 0.5,
   pickup_life: 0.8, pickup_shield: 0.75, pickup_speed: 0.75, pickup_power: 0.75,
   pickup_heal: 0.75, pickup_special: 0.75, pickup_ally: 0.75, pickup_vehicle: 0.75,
-  coin: 0.8, enemy_shoot: 0.55
+  coin: 0.8, enemy_shoot: 0.55, boost: 0.9
 };
 const SFX_MIN_GAP = {
   shoot: 50, ally_shoot: 120, dodge: 150, hit: 60, enemy_die: 90, scream: 350,
@@ -176,7 +177,7 @@ const SFX_MIN_GAP = {
   phase2: 1000, click: 80,
   pickup_life: 250, pickup_shield: 120, pickup_speed: 120, pickup_power: 120,
   pickup_heal: 120, pickup_special: 120, pickup_ally: 120, pickup_vehicle: 120,
-  coin: 100, enemy_shoot: 120
+  coin: 100, enemy_shoot: 120, boost: 150
 };
 const sfxBuffers = {};    // name -> decoded AudioBuffer (WebAudio path)
 const sfxHtmlPool = {};   // name -> [Audio, Audio, Audio] fallback (works on file://)
@@ -404,8 +405,10 @@ function toggleMute() {
     sfxClick();
     if (musicPct > 0) {
       // Resume the tune that belongs to the current screen: the end scene has
-      // its own track; intro/gameover screens stay silent.
+      // its own track, engine bonus missions theirs; intro/gameover screens
+      // stay silent.
       if (gameState === 'endgame') playEndMusic();
+      else if (gameState === 'bonusminigame' && activeBonusEngine === 'wimbledon') playWimbledonMusic();
       else playMusicForChar(currentChar);
     }
   }
@@ -440,7 +443,8 @@ const MUSIC_FILES = [
   'sounds/music_sanyi.mp3',   // Sanyi   - server room
 ];
 const MUSIC_END_FILE = 'sounds/music_endgame.mp3'; // Trabant pub end scene
-const MUSIC_END_XMAS_FILE = 'sounds/music_endgame_christmas.mp3'; // winter (December) theme
+const MUSIC_END_XMAS_FILE = 'sounds/music_endgame_christmas.mp3'; // winter (December-January) theme
+const MUSIC_WIMBLEDON_FILE = 'sounds/music_wimbledon.mp3'; // Wimbledon bonus road trip
 const MUSIC_VOL = 0.5;   // music sits underneath the SFX channel
 const musicEls = {};     // charIdx -> looping HTMLAudioElement (lazy)
 let musicChar = -1;      // whose track is loaded/playing right now
@@ -448,7 +452,7 @@ let musicChar = -1;      // whose track is loaded/playing right now
 function musicVolume() { return Math.min(1, (musicPct / 100) * MUSIC_VOL); }
 
 function musicAllowed() {
-  return musicPct > 0 && (gameState === 'gameplay' || gameState === 'paused');
+  return musicPct > 0 && (gameState === 'gameplay' || gameState === 'paused' || gameState === 'bonusminigame');
 }
 
 function stopMusic() {
@@ -487,7 +491,8 @@ function playMusicForChar(idx) {
 // The Trabant pub end scene plays its own looping celebratory track, cached
 // under the 'end' key. The winter (December) theme swaps in the Christmas
 // track instead, cached under 'endXmas'. musicChar becomes the key so the
-// stage tracks know to yield.
+// stage tracks know to yield. The Wimbledon road-trip bonus mission plays
+// its own looping racing tune, cached under 'wimbledon'.
 function playEndMusic() {
   if (musicPct <= 0) return;
   stopMusic();
@@ -509,9 +514,66 @@ function playEndMusic() {
   if (p && p.catch) p.catch(() => {});
 }
 
+// The Wimbledon road-trip bonus mission plays its own looping racing tune,
+// cached under the 'wimbledon' key so the stage tracks know to yield.
+function playWimbledonMusic() {
+  if (musicPct <= 0) return;
+  stopMusic();
+  let el = musicEls['wimbledon'];
+  if (!el) {
+    el = new Audio(MUSIC_WIMBLEDON_FILE);
+    el.loop = true;
+    el.preload = 'auto';
+    musicEls['wimbledon'] = el;
+  }
+  musicChar = 'wimbledon';
+  el.volume = musicVolume();
+  try { el.currentTime = 0; } catch (e) {}
+  const p = el.play();
+  if (p && p.catch) p.catch(() => {});
+}
+
 let completed = [false,false,false,false,false,false];
 // Per-mission star rating records: { timeMs, hits, kills, stars }
 let missionStats = [null,null,null,null,null,null];
+
+// --- Bonus/extra missions (data-driven) ---
+// Every character has one MAIN mission (their LEVELS[idx] stage); completing
+// it is what counts toward "character completed". Optionally a character also
+// has side missions listed here. They only become selectable once the main
+// mission is done: the tab keeps a checkmark and stays clickable, and clicking
+// it opens the bonus mission selector popup. Characters with zero bonus
+// missions behave exactly as before (tab disabled once completed) - they just
+// get the checkmark too. Each bonus mission runs a fresh instance of its
+// owner's own stage (same scene, goal and enemies).
+// Def fields:
+//   name     - label shown in the selector popup
+//   desc     - one-line blurb in the popup
+//   skipBoss - true: no boss fight at the goal, a simple reach-the-target run
+//   engine   - standalone mini-game engine name (BONUS_ENGINES registry);
+//              engine missions bypass the side-scrolling pipeline completely
+const BONUS_MISSIONS = [
+  [ // Adriano: the Wimbledon road trip (the skeleton test mission was removed)
+    { name: 'Wimbledon', desc: 'Drive the Duster from Szeged to the Wimbledon final!', engine: 'wimbledon' }
+  ],
+  [], // Pali
+  [], // Attis
+  [], // Gyurka
+  [], // Miki
+  []  // Sanyi
+];
+let bonusDone = BONUS_MISSIONS.map(list => list.map(() => false)); // completion flags
+let activeBonus = [-1,-1,-1,-1,-1,-1]; // per character: loaded bonus mission index (-1 = main)
+let bonusPopupFor = -1; // character whose bonus selector popup is open (-1 = closed)
+let bonusAutoSwitchPending = false; // bonus popup was auto-opened after a main mission completion; closing it moves on
+
+// --- Standalone bonus-mission engines (ideas2 #9) ---
+// Complex bonus missions can bring their own logic + rendering instead of the
+// side-scrolling pipeline. Engines register themselves into BONUS_ENGINES and
+// are started through startBonusMiniGame(); mission defs carry an `engine` name.
+const BONUS_ENGINES = {};
+let activeMiniGame = null; // live engine instance while a mini-game mission runs
+let activeBonusEngine = null; // engine name of the running mini-game (music routing)
 
 // --- Progress persistence (localStorage) ---
 // Mission progress and scores survive a page refresh; the restart button
@@ -522,7 +584,7 @@ let resumeSave = false; // intro choice: continue a saved run, or start from beg
 
 function saveProgress() {
   try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify({ v: 1, completed, scores, missionStats, relicUnlocked, savedAt: Date.now() }));
+    localStorage.setItem(SAVE_KEY, JSON.stringify({ v: 1, completed, scores, missionStats, relicUnlocked, bonusDone, savedAt: Date.now() }));
   } catch (e) { /* storage unavailable: play without saving */ }
 }
 
@@ -543,6 +605,20 @@ function loadProgress() {
     if (Array.isArray(d.scores) && d.scores.length === 6) scores = d.scores.map(n => Number(n) || 0);
     if (Array.isArray(d.missionStats)) missionStats = d.missionStats;
     if (Array.isArray(d.relicUnlocked) && d.relicUnlocked.length === 6) relicUnlocked = d.relicUnlocked.map(Boolean);
+    if (Array.isArray(d.bonusDone) && d.bonusDone.length === 6) {
+      // One-time migration: Adriano's skeleton 'Test bonus mission' entry was
+      // removed from the list, so an old save's flags for him carry one extra
+      // leading entry - drop it (the test flag) so Wimbledon keeps its own.
+      if (Array.isArray(d.bonusDone[0]) && d.bonusDone[0].length === BONUS_MISSIONS[0].length + 1) {
+        d.bonusDone[0] = d.bonusDone[0].slice(1);
+      }
+      // Normalize to the current BONUS_MISSIONS shape (defensive against saves
+      // written with a different mission list).
+      bonusDone = BONUS_MISSIONS.map((list, i) => {
+        const saved = Array.isArray(d.bonusDone[i]) ? d.bonusDone[i] : [];
+        return list.map((_, j) => !!saved[j]);
+      });
+    }
     return true;
   } catch (e) { return false; }
 }
@@ -606,12 +682,14 @@ let mouse = { x: 0, y: 0, left: false, right: false, over: false, lastMoveClock:
 let globalClock = 0;
 
 // --- Winter seasonal theme -----------------------------------------------
-// Active when the real-world month is December; outside December the game uses
-// the normal themes (fully reversible). Hidden cheat: typing "winter" on the
-// intro screen toggles it for testing, same idea as the "end" cheat.
-let WINTER_MODE = new Date().getMonth() === 11;
+// Active when the real-world month is December or January; outside the winter
+// months the game uses the normal themes (fully reversible). Hidden cheat:
+// typing "winter" on the intro screen toggles it for testing, same idea as
+// the "end" cheat.
+const WINTER_MONTHS = [11, 0];
+let WINTER_MODE = WINTER_MONTHS.includes(new Date().getMonth());
 
-// Winter default weapon: in December every character throws snowballs instead
+// Winter default weapon: in winter every character throws snowballs instead
 // of their signature weapon. The swap-weapon button (next to dodge/ally) flips
 // the active character back to their own weapon; weaponSwapped[i] tracks that
 // per character and resets with every new game.
@@ -645,7 +723,7 @@ function updateWeaponBtn() {
 }
 
 // Winter menu snowfall: a full-viewport canvas overlay that drifts over the
-// intro and difficulty screens (December theme only). Each time a menu screen
+// intro and difficulty screens (winter theme only). Each time a menu screen
 // appears or changes it stays empty for 2 seconds, then snow starts slowly
 // and eases up to a gentle steady fall. Leaving the menus (or toggling winter
 // off via the hidden cheat) clears and hides it; toggling winter back on
@@ -795,7 +873,7 @@ function stageStartX() {
   return isMobile ? 300 : 80;
 }
 
-function createCharGameState(idx) {
+function createCharGameState(idx, opts) {
   const diff = DIFFICULTY_CONFIG[difficulty];
   const lvl = LEVELS[idx];
   const state = {
@@ -807,6 +885,7 @@ function createCharGameState(idx) {
     target: { ...lvl.target, pulsePhase: 0 },
     decorations: lvl.decorations.map(d => ({...d})),
     missionDone: false,
+    skipBoss: !!(opts && opts.skipBoss), // bonus missions can run without the boss fight
     tokensCollected: 0,
     combo: 0,
     relicsFound: 0,
@@ -4593,7 +4672,7 @@ function updateBoss(state, charIdx, dt, time) {
 
   // Trigger: once per stage, when the player reached the goal area AND the view
   // has settled near the pinned arena position (so the goal is always on screen).
-  if (!boss.spawned && !p.dying && !state.missionDone &&
+  if (!boss.spawned && !p.dying && !state.missionDone && !state.skipBoss &&
       p.x >= lvl.target.x - BOSS_TRIGGER_OFFSET &&
       state.camera.x >= bossPinX(lvl) - 150) {
     startBossFight(state, charIdx);
@@ -5810,6 +5889,10 @@ function formatTime(ms) {
 
 // --- Mission Completion ---
 function completeMission(charIdx, state) {
+  // A loaded bonus mission completes on its own track: it never touches the
+  // main-mission flags, star stats or the six-mission end sequence.
+  const bIdx = activeBonus[charIdx];
+  if (bIdx >= 0) { completeBonusMission(charIdx, bIdx, state); return; }
   state.missionDone = true;
   completed[charIdx] = true;
   sfxMission();
@@ -5833,6 +5916,17 @@ function completeMission(charIdx, state) {
   // Check if all completed
   if (completed.every(c => c)) {
     setTimeout(() => startEndGame(), 3000);
+  } else if (BONUS_MISSIONS[charIdx].length > 0) {
+    // This character has bonus missions: once the completion notification
+    // has been readable, open the bonus selector instead of switching away.
+    // Closing the popup without picking a mission moves on to the next
+    // character whose main mission is still open.
+    setTimeout(() => {
+      if (gameState === 'gameplay' && bonusPopupFor < 0 && currentChar === charIdx) {
+        bonusAutoSwitchPending = true;
+        openBonusSelector(charIdx);
+      }
+    }, 2600);
   } else {
     // Switch to next available character
     setTimeout(() => {
@@ -5843,24 +5937,61 @@ function completeMission(charIdx, state) {
   }
 }
 
+// Bonus mission finished: flag it, notify, and move on to the next character
+// whose main mission is still open. Bonus missions never count toward the
+// end sequence (only the six main missions do).
+function completeBonusMission(charIdx, bonusIdx, state) {
+  state.missionDone = true;
+  if (bonusDone[charIdx]) bonusDone[charIdx][bonusIdx] = true;
+  sfxMission();
+  saveProgress();
+  const def = BONUS_MISSIONS[charIdx][bonusIdx];
+  const notif = document.getElementById('mission-notification');
+  notif.textContent = `Bonus mission completed! ${def ? def.name : ''}`;
+  notif.classList.remove('hidden');
+  setTimeout(() => notif.classList.add('hidden'), 2500);
+  updateCharacterBar();
+  setTimeout(() => {
+    if (gameState !== 'gameplay') return; // player left to menus; don't yank them back
+    for (let i = 0; i < 6; i++) {
+      if (!completed[i]) { switchCharacter(i); break; }
+    }
+  }, 2500);
+}
+
 // --- Character Bar ---
 function updateCharacterBar() {
   const bar = document.getElementById('character-bar');
   bar.innerHTML = '';
   CHARACTERS.forEach((c, i) => {
     const tab = document.createElement('div');
-    tab.className = 'char-tab' + (i === currentChar ? ' active' : '') + (completed[i] ? ' completed' : '');
+    const hasBonus = BONUS_MISSIONS[i].length > 0;
+    let cls = 'char-tab';
+    if (i === currentChar) cls += ' active';
+    // Completed characters with bonus missions stay selectable (gold-trimmed,
+    // checkmark); completed characters without any keep the old disabled look.
+    if (completed[i]) cls += hasBonus ? ' bonus-open' : ' completed';
+    tab.className = cls;
     const ms = missionStats[i];
+    const checkTag = completed[i] ? '<span class="tab-check" title="Main mission completed">\u{2713}</span>' : '';
     const statusTag = completed[i]
       ? (ms ? `<span class="tab-status" title="Time ${formatTime(ms.timeMs)} · ${ms.hits} hits · ${ms.kills} kills">Mission Completed <span class="tab-stars">${starString(ms.stars)}</span></span>`
             : '<span class="tab-status">Mission Completed</span>')
       : '';
-    tab.innerHTML = `<span class="tab-icon">${c.icon}</span><span>${c.name}</span><span class="tab-key">${i + 1}</span>${relicUnlocked[i] ? '<span class="tab-portrait" title="Golden portrait unlocked!">\u{1F5BC}\u{FE0F}</span>' : ''}${statusTag}`;
-    if (!completed[i]) {
-      tab.addEventListener('click', () => switchCharacter(i));
+    tab.innerHTML = `<span class="tab-icon">${c.icon}</span>${checkTag}<span>${c.name}</span><span class="tab-key">${i + 1}</span>${relicUnlocked[i] ? '<span class="tab-portrait" title="Golden portrait unlocked!">\u{1F5BC}\u{FE0F}</span>' : ''}${statusTag}`;
+    if (!completed[i] || hasBonus) {
+      tab.addEventListener('click', () => selectCharacterEntry(i));
     }
     bar.appendChild(tab);
   });
+}
+
+// One entry point for choosing a character: unfinished characters switch
+// directly; completed ones open the bonus mission selector when they have any
+// bonus missions, and stay disabled (as before) when they have none.
+function selectCharacterEntry(idx) {
+  if (!completed[idx]) { switchCharacter(idx); return; }
+  if (BONUS_MISSIONS[idx].length > 0) openBonusSelector(idx);
 }
 
 // --- Control state reset ---
@@ -5902,6 +6033,12 @@ function resetControlState() {
 
 function switchCharacter(idx) {
   if (completed[idx]) return;
+  enterCharacterStage(idx);
+}
+
+// Enter character idx's currently loaded stage (main mission or a bonus
+// mission). Shared by switchCharacter and startBonusMission.
+function enterCharacterStage(idx) {
   // Leaving Adriano's stage counts as a switch: the opening prank is skipped.
   if (currentChar === 0 && idx !== 0) adrianoPrankArmed = false;
   currentChar = idx;
@@ -5915,6 +6052,158 @@ function switchCharacter(idx) {
   updateWeaponBtn();
   startHints();
   playMusicForChar(idx); // each stage carries its own tune
+}
+
+// --- Bonus mission selector popup ---
+// Opened by clicking a completed character's tab (only when they have bonus
+// missions). While it is open the scene stays frozen behind the overlay.
+function openBonusSelector(charIdx) {
+  const list = BONUS_MISSIONS[charIdx];
+  if (!list.length) return;
+  bonusPopupFor = charIdx;
+  resetControlState(); // no stale keys/mouse carried into the frozen scene
+  stopHints();
+  document.getElementById('bonus-title').textContent = `${CHARACTERS[charIdx].name} \u{2014} bonus missions`;
+  const doneCount = bonusDone[charIdx].filter(Boolean).length;
+  document.getElementById('bonus-sub').textContent =
+    `Main mission complete \u{2014} pick a bonus mission to play (${doneCount}/${list.length} done)`;
+  const box = document.getElementById('bonus-list');
+  box.innerHTML = '';
+  list.forEach((def, j) => {
+    const item = document.createElement('button');
+    item.className = 'bonus-item' + (bonusDone[charIdx][j] ? ' done' : '');
+    item.innerHTML = `<span class="bonus-item-name">${def.name}${bonusDone[charIdx][j] ? ' \u{2713}' : ''}</span><span class="bonus-item-desc">${def.desc || ''}</span>`;
+    item.addEventListener('click', () => { sfxClick(); startBonusMission(charIdx, j); });
+    item.addEventListener('mouseenter', sfxUiHover);
+    box.appendChild(item);
+  });
+  document.getElementById('bonus-overlay').classList.remove('hidden');
+}
+
+function closeBonusSelector() {
+  bonusPopupFor = -1;
+  const ov = document.getElementById('bonus-overlay');
+  if (ov) ov.classList.add('hidden');
+  if (gameState === 'gameplay') startHints();
+  if (bonusAutoSwitchPending && gameState === 'gameplay') {
+    // The popup was auto-opened after the main mission finished: move on to
+    // the next character whose main mission is still open (same as the old
+    // auto-switch behaviour, just deferred until the popup is dismissed).
+    bonusAutoSwitchPending = false;
+    setTimeout(() => {
+      for (let i = 0; i < 6; i++) {
+        if (!completed[i]) { switchCharacter(i); break; }
+      }
+    }, 350);
+  }
+}
+
+// Start (or resume) a bonus mission for charIdx. The mission runs a fresh
+// instance of the character's own stage; the previous instance (the completed
+// main mission, or an earlier bonus) is replaced in the character's state slot.
+function startBonusMission(charIdx, bonusIdx) {
+  const def = BONUS_MISSIONS[charIdx][bonusIdx];
+  if (!def) return;
+  bonusAutoSwitchPending = false; // picking a mission replaces the auto-switch
+  closeBonusSelector();
+  // Engine-driven missions (own file, own render pipeline) always start fresh:
+  // there is no resumable side-scrolling state behind them.
+  if (def.engine && BONUS_ENGINES[def.engine]) {
+    startBonusMiniGame(charIdx, bonusIdx, def);
+    return;
+  }
+  const st = charGameStates[charIdx];
+  if (activeBonus[charIdx] === bonusIdx && st && !st.missionDone) {
+    enterCharacterStage(charIdx); // same mission still in progress: just resume
+    return;
+  }
+  adrianoPrankArmed = false; // the opening prank belongs to the game start only
+  activeBonus[charIdx] = bonusIdx;
+  charGameStates[charIdx] = createCharGameState(charIdx, def);
+  enterCharacterStage(charIdx);
+  const notif = document.getElementById('mission-notification');
+  notif.textContent = `Bonus mission: ${def.name}`;
+  notif.classList.remove('hidden');
+  setTimeout(() => notif.classList.add('hidden'), 2000);
+}
+
+// --- Standalone mini-game lifecycle -----------------------------------------
+// Engine missions (BONUS_ENGINES) run their own update/render loop under the
+// 'bonusminigame' game state. These functions own the transitions in and out;
+// the engine files never touch the HUD or the save state themselves.
+function startBonusMiniGame(charIdx, bonusIdx, def) {
+  const engine = BONUS_ENGINES[def.engine];
+  if (!engine || typeof engine.start !== 'function') {
+    console.warn('Bonus engine missing:', def.engine);
+    return;
+  }
+  stopHints(); // the DOM hint bar belongs to the side-scrolling stages
+  activeBonus[charIdx] = bonusIdx;
+  gameState = 'bonusminigame';
+  document.getElementById('game-hud').classList.add('hidden');
+  document.getElementById('action-buttons').classList.add('hidden');
+  showTouchControls(); // d-pad stays available for steering on mobile
+  activeBonusEngine = def.engine || null; // remember the engine for music routing
+  if (def.engine === 'wimbledon') playWimbledonMusic(); // the road trip has its own tune
+  else playMusicForChar(charIdx); // other engine missions ride along with the owner's tune
+  resetControlState(); // fresh keys/pointer state; never inherit a stuck run
+  try {
+    activeMiniGame = engine.start(charIdx, bonusIdx, def) || null;
+  } catch (e) {
+    console.warn('Bonus engine failed to start:', e);
+    activeMiniGame = null;
+  }
+  if (!activeMiniGame) { // engine refused: fall back to the main game screen
+    gameState = 'gameplay';
+    activeBonus[charIdx] = -1;
+    activeBonusEngine = null;
+    document.getElementById('game-hud').classList.remove('hidden');
+    document.getElementById('action-buttons').classList.remove('hidden');
+    return;
+  }
+}
+
+// The engine calls this when its mission is won. Mirrors completeBonusMission
+// but without any side-scrolling state: flag, notify, then move on to the
+// next character whose main mission is still open.
+function finishMiniGame(charIdx, bonusIdx) {
+  const mg = activeMiniGame;
+  activeMiniGame = null;
+  activeBonusEngine = null;
+  if (mg && typeof mg.destroy === 'function') { try { mg.destroy(); } catch (e) {} }
+  if (bonusDone[charIdx]) bonusDone[charIdx][bonusIdx] = true;
+  sfxMission();
+  saveProgress();
+  const def = BONUS_MISSIONS[charIdx][bonusIdx];
+  // The notification lives inside game-hud, so the HUD comes back first.
+  gameState = 'gameplay';
+  if (!charGameStates[currentChar]) charGameStates[currentChar] = createCharGameState(currentChar);
+  document.getElementById('game-hud').classList.remove('hidden');
+  document.getElementById('action-buttons').classList.remove('hidden');
+  showTouchControls();
+  const notif = document.getElementById('mission-notification');
+  notif.textContent = `Bonus mission completed! ${def ? def.name : ''}`;
+  notif.classList.remove('hidden');
+  setTimeout(() => notif.classList.add('hidden'), 2500);
+  updateCharacterBar();
+  setTimeout(() => {
+    for (let i = 0; i < 6; i++) {
+      if (!completed[i]) { switchCharacter(i); break; }
+    }
+  }, 2500);
+}
+
+// Abandon a running mini-game (menus, restart, new difficulty). The engine is
+// torn down and its mission slot freed so it can be picked up fresh later.
+function cleanupMiniGame() {
+  const mg = activeMiniGame;
+  activeMiniGame = null;
+  activeBonusEngine = null;
+  if (mg && typeof mg.destroy === 'function') { try { mg.destroy(); } catch (e) {} }
+  for (let i = 0; i < 6; i++) {
+    const b = activeBonus[i];
+    if (b >= 0 && BONUS_MISSIONS[i][b] && BONUS_MISSIONS[i][b].engine) activeBonus[i] = -1;
+  }
 }
 
 function updateScoreDisplay() {
@@ -6139,17 +6428,18 @@ function stopHints() {
 let cheatBuffer = '';
 function setupInput() {
   document.addEventListener('keydown', e => {
-    if ((e.code === 'KeyP' || e.code === 'Escape') && (gameState === 'gameplay' || gameState === 'paused')) {
-      togglePause();
+    if ((e.code === 'KeyP' || e.code === 'Escape') && (gameState === 'gameplay' || gameState === 'paused' || gameState === 'bonusminigame')) {
+      if (bonusPopupFor >= 0) closeBonusSelector(); // ESC/P closes the bonus selector first
+      else togglePause();
       e.preventDefault();
       return;
     }
     const fresh = !keys[e.code];
     keys[e.code] = true;
-    if (fresh) {
+    if (fresh && e.code === 'KeyM') toggleMute(); // M = master mute: always works, even with the bonus popup open
+    if (fresh && bonusPopupFor < 0) {
       const dirMap = { ArrowLeft:'left', KeyA:'left', ArrowRight:'right', KeyD:'right', ArrowUp:'up', KeyW:'up', ArrowDown:'down', KeyS:'down' };
       const dir = dirMap[e.code];
-      if (e.code === 'KeyM') toggleMute(); // M = master mute: sound effects + music together
       if (e.code === 'KeyG') { // G = dodge roll (was D, originally Q)
         const st = charGameStates[currentChar];
         if (st && gameState === 'gameplay') st.dodgeQueued = true;
@@ -6169,13 +6459,29 @@ function setupInput() {
       if ((e.ctrlKey || e.altKey) && (e.key === '1' || e.key === '2' || e.key === '3')) {
         switchThemeSkin(e.key === '1' ? 'cartoon' : (e.key === '2' ? 'rectangles' : 'vector'));
       } else if (!e.ctrlKey && !e.altKey && e.key >= '1' && e.key <= '6' && gameState === 'gameplay') {
-        // Number keys 1-6 switch to the matching character (never a completed one)
+        // Number keys 1-6 pick the matching character: unfinished ones switch,
+        // completed ones with bonus missions open the selector popup.
         const idx = Number(e.key) - 1;
-        if (!completed[idx]) switchCharacter(idx);
+        selectCharacterEntry(idx);
       }
     }
     // Arcade continue: Enter or Space resumes after GAME OVER
     if (gameState === 'gameover' && (e.code === 'Enter' || e.code === 'Space')) continueGame();
+    // Secret cheat during gameplay: typing "test" opens the bonus mission
+    // selector for the current character, so bonus missions can be tested
+    // without completing the main mission first. A character with no bonus
+    // missions gets a runtime-only test mission injected (never persisted),
+    // so the selector is never empty while cheating.
+    if (fresh && gameState === 'gameplay' && bonusPopupFor < 0 && e.key && e.key.length === 1 && !e.ctrlKey && !e.altKey) {
+      cheatBuffer = (cheatBuffer + e.key.toLowerCase()).slice(-6);
+      if (cheatBuffer === 'test') {
+        cheatBuffer = '';
+        if (BONUS_MISSIONS[currentChar].length === 0) {
+          BONUS_MISSIONS[currentChar].push({ name: 'Test bonus mission', desc: 'Cheat-injected test run - reach the goal!', skipBoss: true });
+        }
+        openBonusSelector(currentChar);
+      }
+    }
     // Secret cheats on the intro screen: typing "end" jumps to the end
     // sequence; typing "winter" toggles the winter theme on/off for testing.
     if (gameState === 'intro' && e.key && e.key.length === 1) {
@@ -6529,7 +6835,19 @@ function gameLoop(time) {
   globalClock += dt;
   updateMenuSnow(dt); // menu snowfall overlay (self-gating: winter + menu screens only)
 
-  if (gameState === 'gameplay') {
+  if (gameState === 'bonusminigame') {
+    const mg = activeMiniGame;
+    if (mg) {
+      mg.update(dt, time);
+      // finishMiniGame()/cleanupMiniGame() may dispose the engine from inside
+      // update(); never render through a null engine (that throw used to kill
+      // the rAF loop and freeze character switching).
+      if (activeMiniGame === mg) {
+        mg.render(time, false);
+        drawSkinToast();
+      }
+    }
+  } else if (gameState === 'gameplay' && bonusPopupFor < 0) {
     const state = charGameStates[currentChar];
     state.clock += dt;
     updatePlayer(state, dt);
@@ -6548,9 +6866,12 @@ function gameLoop(time) {
     updateParticles(dt);
     render(time);
     drawSkinToast();
-  } else if (gameState === 'paused') {
-    render(time); // frozen scene stays visible behind the overlay
+  } else if (gameState === 'gameplay') {
+    render(time); // bonus selector open: scene frozen behind the popup
     drawSkinToast();
+  } else if (gameState === 'paused') {
+    if (activeMiniGame) activeMiniGame.render(time, true); // frozen mini-game behind the overlay
+    else { render(time); drawSkinToast(); }
   } else if (gameState === 'gameover') {
     gameOverCountdown -= dt;
     updateGameOverCountdown();
@@ -8167,14 +8488,14 @@ function startGame(resume) {
 function togglePause() {
   const ov = document.getElementById('pause-overlay');
   if (!ov) return;
-  if (gameState === 'gameplay') {
+  if (gameState === 'gameplay' || gameState === 'bonusminigame') {
     gameState = 'paused';
     ov.classList.remove('hidden');
     stopHints();
   } else if (gameState === 'paused') {
-    gameState = 'gameplay';
+    gameState = activeMiniGame ? 'bonusminigame' : 'gameplay';
     ov.classList.add('hidden');
-    startHints();
+    if (!activeMiniGame) startHints();
   }
 }
 
@@ -8183,6 +8504,9 @@ function togglePause() {
 // mission progress stay intact, so "Continue" resumes exactly where we left.
 function quitToMainMenu() {
   gameState = 'intro';
+  bonusAutoSwitchPending = false; // leaving to menus cancels any deferred auto-switch
+  closeBonusSelector(); // never leave the bonus popup open into the menus
+  cleanupMiniGame(); // tear down any running mini-game engine
   stopHints();
   stopMusic();
   resetControlState(); // clear run/dodge/pointer state for the next session
@@ -8206,6 +8530,11 @@ function selectDifficulty(diff) {
   relicUnlocked = [false,false,false,false,false,false];
   missionStats = [null,null,null,null,null,null];
   weaponSwapped = [false,false,false,false,false,false];
+  bonusDone = BONUS_MISSIONS.map(list => list.map(() => false));
+  activeBonus = [-1,-1,-1,-1,-1,-1];
+  bonusAutoSwitchPending = false; // fresh difficulty: no deferred auto-switch
+  closeBonusSelector();
+  cleanupMiniGame(); // a difficulty switch abandons any running mini-game
   if (resumeSave) loadProgress(); // continue: resume saved mission progress
   else clearProgress();           // start from beginning: wipe any stale save
   charGameStates = [];
@@ -8306,6 +8635,11 @@ function restartGame() {
   relicUnlocked = [false,false,false,false,false,false];
   missionStats = [null,null,null,null,null,null];
   weaponSwapped = [false,false,false,false,false,false];
+  bonusDone = BONUS_MISSIONS.map(list => list.map(() => false));
+  activeBonus = [-1,-1,-1,-1,-1,-1];
+  bonusAutoSwitchPending = false; // fresh restart: no deferred auto-switch
+  closeBonusSelector();
+  cleanupMiniGame(); // a restart abandons any running mini-game
   clearProgress();
   refreshSaveNote();
   charGameStates = [];
@@ -8464,6 +8798,13 @@ function preloadMusicElements() {
     try { el.load(); } catch (e) {}
     musicEls['endXmas'] = el;
   }
+  if (!musicEls['wimbledon']) {
+    const el = new Audio(MUSIC_WIMBLEDON_FILE);
+    el.loop = true;
+    el.preload = 'auto';
+    try { el.load(); } catch (e) {}
+    musicEls['wimbledon'] = el;
+  }
 }
 
 function runLoadingScreen() {
@@ -8513,7 +8854,7 @@ function runLoadingScreen() {
 // --- Initialization ---
 function init() {
   detectMobile(); // before the canvas is sized: mobile zoom applies from frame one
-  updateWinterUI(); // apply the winter snow caps to the menu screens (December)
+  updateWinterUI(); // apply the winter snow caps to the menu screens (winter months)
   updateWeaponBtn(); // swap-weapon button visibility follows the winter theme
   setupCanvas();
   setupInput();
@@ -8537,6 +8878,7 @@ function init() {
   document.getElementById('quit-btn').addEventListener('click', () => { sfxClick(); restartGame(); });
   document.getElementById('resume-btn').addEventListener('click', () => { sfxClick(); togglePause(); });
   document.getElementById('pause-btn').addEventListener('click', () => { sfxClick(); togglePause(); });
+  document.getElementById('bonus-close-btn').addEventListener('click', () => { sfxClick(); closeBonusSelector(); });
   document.getElementById('mute-btn').addEventListener('click', () => toggleMute());
   updateMuteBtn();
   document.getElementById('pause-mainmenu-btn').addEventListener('click', () => { sfxClick(); quitToMainMenu(); });
