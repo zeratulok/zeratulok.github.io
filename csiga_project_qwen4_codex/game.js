@@ -1601,7 +1601,63 @@ function drawReindeer(g, x, y, facing, phase, lead) {
   }
 }
 
-function drawSleighTeam(g, cx, cy, facing, phase) {
+function drawSantaFigure(g, cx, cy) {
+  // Santa: red suit, black belt, fair skin, classic hat with trim + pompom
+  g.fillStyle = '#d63031';
+  rr(cx - 8, cy - 26, 15, 18, 5);
+  g.fillStyle = '#222';
+  g.fillRect(cx - 8, cy - 15, 15, 3);
+  g.fillStyle = '#f5cba7';
+  g.beginPath();
+  g.arc(cx, cy - 31, 6, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = '#d63031';
+  g.beginPath();
+  g.moveTo(cx - 6, cy - 34);
+  g.lineTo(cx + 1, cy - 45);
+  g.lineTo(cx + 6, cy - 33);
+  g.closePath();
+  g.fill();
+  g.fillStyle = '#ffffff';
+  rr(cx - 7, cy - 35, 14, 4, 2);
+  g.beginPath();
+  g.arc(cx + 2, cy - 44, 3, 0, Math.PI * 2);
+  g.fill();
+}
+
+function drawSantaFlames(g, x, y, scale, phase) {
+  const s = scale || 1;
+  // rising dark smoke puff
+  g.fillStyle = 'rgba(55, 50, 50, 0.45)';
+  g.beginPath();
+  g.arc(x + Math.sin(phase * 1.3) * 4 * s, y - 16 * s, 9 * s, 0, Math.PI * 2);
+  g.fill();
+  // outer red-orange flame tongues
+  for (let i = -1; i <= 1; i++) {
+    const flick = Math.sin(phase * 2.1 + i * 1.7) * 4 * s;
+    const fx = x + i * 7 * s;
+    g.fillStyle = '#ff3b1f';
+    g.beginPath();
+    g.moveTo(fx - 7 * s, y + 4 * s);
+    g.quadraticCurveTo(fx - 4 * s, y - (14 * s + flick), fx, y - (20 * s + flick));
+    g.quadraticCurveTo(fx + 4 * s, y - (14 * s + flick), fx + 7 * s, y + 4 * s);
+    g.closePath();
+    g.fill();
+    g.fillStyle = '#ff9f1a';
+    g.beginPath();
+    g.moveTo(fx - 4.5 * s, y + 3 * s);
+    g.quadraticCurveTo(fx, y - (13 * s + flick * 0.7), fx + 4.5 * s, y + 3 * s);
+    g.closePath();
+    g.fill();
+    g.fillStyle = '#fff200';
+    g.beginPath();
+    g.arc(fx, y - 2 * s, 3 * s, 0, Math.PI * 2);
+    g.fill();
+  }
+}
+
+function drawSleighTeam(g, cx, cy, facing, phase, includeSanta) {
+  if (includeSanta === undefined) includeSanta = true;
   // harness lines from sleigh to the reindeer pair
   g.strokeStyle = 'rgba(90,60,30,0.8)';
   g.lineWidth = 1.5;
@@ -1637,27 +1693,43 @@ function drawSleighTeam(g, cx, cy, facing, phase) {
   g.beginPath();
   g.arc(cx - 17, cy - 12, 8, 0, Math.PI * 2);
   g.fill();
-  // Santa: red suit, black belt, fair skin, classic hat with trim + pompom
-  g.fillStyle = '#d63031';
-  rr(cx - 8, cy - 26, 15, 18, 5);
-  g.fillStyle = '#222';
-  g.fillRect(cx - 8, cy - 15, 15, 3);
-  g.fillStyle = '#f5cba7';
-  g.beginPath();
-  g.arc(cx, cy - 31, 6, 0, Math.PI * 2);
-  g.fill();
-  g.fillStyle = '#d63031';
-  g.beginPath();
-  g.moveTo(cx - 6, cy - 34);
-  g.lineTo(cx + 1, cy - 45);
-  g.lineTo(cx + 6, cy - 33);
-  g.closePath();
-  g.fill();
-  g.fillStyle = '#ffffff';
-  rr(cx - 7, cy - 35, 14, 4, 2);
-  g.beginPath();
-  g.arc(cx + 2, cy - 44, 3, 0, Math.PI * 2);
-  g.fill();
+  if (includeSanta) {
+    drawSantaFigure(g, cx, cy);
+  }
+}
+
+function santaFlyPos(fly, now) {
+  const t = (now - fly.start) / fly.dur;
+  const span = W + 560;
+  const cx = fly.dir > 0 ? -280 + span * t : W + 280 - span * t;
+  const cy = fly.baseY + Math.sin(t * Math.PI * 3) * 14;
+  return { t, cx, cy };
+}
+
+function hitSantaFlyby(state, proj, forcedMode) {
+  if (!santaFly || santaFly.hitMode) return false;
+  const now = globalClock;
+  const pos = santaFlyPos(santaFly, now);
+  if (pos.t < 0 || pos.t >= 1) return false;
+  const sx = proj.x - state.camera.x;
+  const sy = proj.y - state.camera.y;
+  const minX = Math.min(pos.cx - 32, pos.cx + santaFly.dir * 115);
+  const maxX = Math.max(pos.cx + 32, pos.cx + santaFly.dir * 115);
+  const box = { x: minX, y: pos.cy - 48, w: maxX - minX, h: 68 };
+  if (!aabbCheck({ x: sx, y: sy, w: proj.w, h: proj.h }, box)) return false;
+
+  santaFly.hitMode = forcedMode || (Math.random() < 0.5 ? 'sleigh_fire' : 'santa_fall');
+  santaFly.hitAt = now;
+  santaFly.hitX = pos.cx;
+  santaFly.hitY = pos.cy;
+  spawnBurst(state.camera.x + pos.cx, state.camera.y + pos.cy - 15, '#ff6b2b', 14);
+  if (santaFly.hitMode === 'santa_fall') {
+    sfxScream();
+  } else {
+    sfxHit();
+    playSfx('enemy_die');
+  }
+  return true;
 }
 
 function drawSantaFlyby(charIdx, cam) {
@@ -1672,26 +1744,75 @@ function drawSantaFlyby(charIdx, cam) {
     santaFly = {
       start: now, dur: 7000,
       dir: Math.random() < 0.5 ? 1 : -1,
-      baseY: H * (0.10 + Math.random() * 0.13)
+      baseY: H * (0.10 + Math.random() * 0.13),
+      hitMode: null
     };
   }
-  const t = (now - santaFly.start) / santaFly.dur;
-  if (t >= 1) {
+  const phase = now * 0.012;
+
+  // Animation 1: whole sleigh + reindeer + Santa catch fire and fall down
+  if (santaFly.hitMode === 'sleigh_fire') {
+    const dt = Math.max(0, (now - santaFly.hitAt) / 1000);
+    const fx = santaFly.hitX + santaFly.dir * 110 * dt;
+    const fy = santaFly.hitY + 35 * dt + 240 * dt * dt;
+    if (fy > H + 120) {
+      santaFly = null;
+      nextSantaAt = now + 14000 + Math.random() * 16000;
+      return;
+    }
+    const tilt = santaFly.dir * Math.min(0.65, dt * 0.55);
+    ctx.save();
+    ctx.translate(fx, fy);
+    ctx.rotate(tilt);
+    drawSleighTeam(ctx, 0, 0, santaFly.dir, phase * 1.8, true);
+    drawSantaFlames(ctx, 0, -14, 1.15, phase * 1.6);
+    drawSantaFlames(ctx, santaFly.dir * 62, -6, 0.85, phase * 1.9 + 1.1);
+    drawSantaFlames(ctx, santaFly.dir * 96, -4, 0.85, phase * 1.7 + 2.3);
+    ctx.restore();
+    return;
+  }
+
+  // Animation 2: only Santa is hit — he catches fire, spins & falls down screaming
+  // while the empty sleigh continues flying off screen
+  if (santaFly.hitMode === 'santa_fall') {
+    const pos = santaFlyPos(santaFly, now);
+    const sleighDone = pos.t >= 1;
+    if (!sleighDone) {
+      drawSleighTeam(ctx, pos.cx, pos.cy, santaFly.dir, phase * 1.3, false);
+    }
+    const dt = Math.max(0, (now - santaFly.hitAt) / 1000);
+    const sx = santaFly.hitX - santaFly.dir * 45 * dt;
+    const sy = santaFly.hitY - 140 * dt + 290 * dt * dt;
+    const santaDone = sy > H + 100;
+    if (!santaDone) {
+      ctx.save();
+      ctx.translate(sx, sy - 22);
+      ctx.rotate(dt * 11 * santaFly.dir);
+      drawSantaFigure(ctx, 0, 22);
+      drawSantaFlames(ctx, 0, 0, 0.95, phase * 2.0);
+      ctx.restore();
+    }
+    if (sleighDone && santaDone) {
+      santaFly = null;
+      nextSantaAt = now + 14000 + Math.random() * 16000;
+    }
+    return;
+  }
+
+  const pos = santaFlyPos(santaFly, now);
+  if (pos.t >= 1) {
     santaFly = null;
     nextSantaAt = now + 14000 + Math.random() * 16000;
     return;
   }
-  const span = W + 560;
-  const cx = santaFly.dir > 0 ? -280 + span * t : W + 280 - span * t;
-  const cy = santaFly.baseY + Math.sin(t * Math.PI * 3) * 14;
-  drawSleighTeam(ctx, cx, cy, santaFly.dir, now * 0.012);
+  drawSleighTeam(ctx, pos.cx, pos.cy, santaFly.dir, phase, true);
   // "Ho ho ho!" bubbles: two passes during the flight, fading at the edges
-  const in1 = t > 0.10 && t < 0.42;
-  const in2 = t > 0.55 && t < 0.88;
+  const in1 = pos.t > 0.10 && pos.t < 0.42;
+  const in2 = pos.t > 0.55 && pos.t < 0.88;
   if (in1 || in2) {
-    const local = in1 ? (t - 0.10) / 0.32 : (t - 0.55) / 0.33;
+    const local = in1 ? (pos.t - 0.10) / 0.32 : (pos.t - 0.55) / 0.33;
     const alpha = Math.min(1, local / 0.15, (1 - local) / 0.15);
-    drawEndBubble(ctx, cx, cy - 52, 'Ho ho ho!', alpha);
+    drawEndBubble(ctx, pos.cx, pos.cy - 52, 'Ho ho ho!', alpha);
   }
 }
 
@@ -4521,6 +4642,16 @@ function bossPinX(lvl) {
   return Math.max(0, Math.min(lvl.width - W, lvl.target.x + lvl.target.w + 60 - W));
 }
 
+// The goal stays locked while a spawned boss is alive. Once the killing blow
+// lands (boss.dying, hp already 0) the goal unlocks immediately instead of
+// waiting out the 600ms death animation: a player sprinting right through the
+// goal column during that window would otherwise sail past it before
+// boss.defeated flipped and the mission would never register completion.
+function bossGoalLocked(state) {
+  const boss = state && state.boss;
+  return !!(boss && boss.spawned && !boss.defeated && !boss.dying);
+}
+
 // Walkable arena bounds during the fight (inside the pinned view).
 function bossArena(state) {
   const boss = state.boss;
@@ -5218,7 +5349,7 @@ function updatePlayer(state, dt) {
   if (!state.missionDone) {
     const t = state.target;
     const reach = { x: t.x, y: t.y, w: t.w, h: (H + 60) - t.y };
-    const bossLocked = state.boss && state.boss.spawned && !state.boss.defeated;
+    const bossLocked = bossGoalLocked(state);
     if (!bossLocked && aabbCheck({ x: p.x, y: p.y, w: p.w, h: p.h }, reach)) {
       completeMission(currentChar, state);
     }
@@ -5796,6 +5927,11 @@ function updateProjectiles(state, dt) {
         if (!proj.pierce) { hit = true; break; }
         // Gold bar: the note plows through — keep scanning for more victims.
       }
+    }
+
+    // Check hit Santa flyby (normal missions)
+    if (!hit && hitSantaFlyby(state, proj)) {
+      hit = true;
     }
 
     // Remove if off screen

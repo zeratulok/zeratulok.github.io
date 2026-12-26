@@ -215,6 +215,24 @@ const testScript = `
     drawSantaFlyby(1); drawSantaFlyby(4);
   });
 
+  // 3b. Shootable Santa flyby: both dying animations (sleigh_fire + santa_fall)
+  step('santa flyby shootable: sleigh_fire and santa_fall animations', function () {
+    currentChar = 1;
+    const st = charGameStates[1];
+    for (const mode of ['sleigh_fire', 'santa_fall']) {
+      santaFly = { start: globalClock - 2500, dur: 7000, dir: 1, baseY: 90, hitMode: null };
+      const pos = santaFlyPos(santaFly, globalClock);
+      const proj = { x: st.camera.x + pos.cx, y: st.camera.y + pos.cy - 10, w: 12, h: 12 };
+      if (!hitSantaFlyby(st, proj, mode)) throw new Error('expected hitSantaFlyby to hit in mode ' + mode);
+      if (santaFly.hitMode !== mode) throw new Error('wrong hitMode: ' + santaFly.hitMode);
+      // second hit while already dying must be ignored
+      if (hitSantaFlyby(st, proj, mode)) throw new Error('hitSantaFlyby should ignore already-dying Santa');
+      // step frames until animation completes and clears santaFly
+      frames(500);
+      if (santaFly !== null) throw new Error('santaFly did not clear after ' + mode);
+    }
+  });
+
   // 4. Christmas trees actually render as decorations in both scenes
   step('xmastree decorations draw (forest + swiss)', function () {
     for (const idx of [1, 4]) {
@@ -526,6 +544,17 @@ const testScript = `
     frames(3);
     if (!st2.boss.spawned) throw new Error('control: boss should spawn without skipBoss');
     charGameStates[0] = st; // restore the skipBoss instance
+  });
+
+  step('goal unlocks while boss death animation runs (no pass-through miss)', function () {
+    const st = createCharGameState(0);
+    if (bossGoalLocked(st)) throw new Error('unspawned boss must not lock the goal');
+    st.boss.spawned = true; st.boss.active = true;
+    if (!bossGoalLocked(st)) throw new Error('live spawned boss must lock the goal');
+    st.boss.dying = true; // killing blow landed, 600ms death anim not finished
+    if (bossGoalLocked(st)) throw new Error('dying boss (hp 0) must unlock the goal immediately');
+    st.boss.dying = false; st.boss.defeated = true;
+    if (bossGoalLocked(st)) throw new Error('defeated boss must not lock the goal');
   });
 
   step('goal touch completes on the bonus track only', function () {
