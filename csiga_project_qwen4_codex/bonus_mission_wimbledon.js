@@ -72,6 +72,17 @@
     'This better not scratch the paint!',
     "I've seen better drivers on tram 1!"
   ];
+  // The "brilliant idea" scene: fires once, partway through the Paris -> Calais
+  // leg; Monique's retorts when Adriano suggests rerouting via Dunkirk.
+  const IDEA_TRIGGER_PROG = 0.62;
+  const MONIQUE_IDIOT_INSULTS = [
+    'What kind of idiot comes up with these plans?!',
+    'Only you would think of that, Adriano!',
+    'You drive like a drunk duck, my love!',
+    'A brilliant idea? More like a brilliant disaster!',
+    'If I wanted bad decisions I would date your cousin!',
+    'Three krajcár and my nerves are gone!'
+  ];
   // Monique's face palette (the wife in the Duster - see the intro family).
   const MONIQUE_SKIN = '#f5cba7';
   const MONIQUE_HAIR = '#2b1d12';
@@ -1225,6 +1236,17 @@
       arrivalCity: -1,
       choice: null,       // 'train' | 'ferry'
       choicePick: null,
+      // The Calais-area "brilliant idea" scene (in-car conversation)
+      ideaShown: false,   // the scene fires only once per playthrough
+      ideaRoute: null,    // 'dunkirk' when the family reroutes via Dunkirk
+      ideaStep: '',       // step machine inside the scene
+      ideaT: 0,           // seconds spent on the current step
+      ideaPick: null,     // pending choice pick (keyboard or pointer)
+      ideaInsultText: '', // Monique's random idiot insult for the save-3 reply
+      _ideaPanels: [],    // clickable option rects, filled by drawIdeaPopup
+      _ideaHoverId: '',   // option currently hovered in the popup (hover fx + tick)
+      _mx: 0, _my: 0,     // last pointer position, in canvas coords (for hover)
+      _mouseIn: false,    // pointer currently over the canvas
       skipRequested: false,
       engineStarted: false,
       hintIdx: 0, hintT: 0, hintText: '',
@@ -1254,6 +1276,17 @@
           }
         }
       }
+      if (st.phase === 'idea' && (st.ideaStep === 'pop1' || st.ideaStep === 'pop2')) {
+        const rect = canvasEl && canvasEl.getBoundingClientRect ? canvasEl.getBoundingClientRect() : null;
+        const px = rect && rect.width ? (e.clientX - rect.left) * (W / rect.width) : (e.clientX || 0);
+        const py = rect && rect.height ? (e.clientY - rect.top) * (H / rect.height) : (e.clientY || 0);
+        for (const p of st._ideaPanels) {
+          if (px >= p.x && px <= p.x + p.w && py >= p.y && py <= p.y + p.h) {
+            st.ideaPick = p.id;
+            return;
+          }
+        }
+      }
       if (st.phase === 'drive') {
         const rect = canvasEl && canvasEl.getBoundingClientRect ? canvasEl.getBoundingClientRect() : null;
         const px = rect && rect.width ? (e.clientX - rect.left) * (W / rect.width) : (e.clientX || 0);
@@ -1263,6 +1296,79 @@
       }
     }
     if (canvasEl && canvasEl.addEventListener) canvasEl.addEventListener('pointerdown', onPointerDown);
+
+    // Hover tracking for the popup options (same feel as the difficulty
+    // selector: highlighted edge + slight grow). Pointer coords are scaled
+    // into the canvas's logical W/H space.
+    function onPointerMove(e) {
+      if (gameState !== 'bonusminigame') { st._mouseIn = false; return; }
+      const rect = canvasEl && canvasEl.getBoundingClientRect ? canvasEl.getBoundingClientRect() : null;
+      st._mx = rect && rect.width ? (e.clientX - rect.left) * (W / rect.width) : (e.clientX || 0);
+      st._my = rect && rect.height ? (e.clientY - rect.top) * (H / rect.height) : (e.clientY || 0);
+      st._mouseIn = true;
+    }
+    function onPointerLeave() { st._mouseIn = false; }
+    if (canvasEl && canvasEl.addEventListener) {
+      canvasEl.addEventListener('pointermove', onPointerMove);
+      canvasEl.addEventListener('pointerleave', onPointerLeave);
+    }
+
+    // ---------------- Testing cheats ----------------
+    // Typing a city name while driving jumps straight to that city's
+    // checkpoint, so every leg and scene can be tested without driving the
+    // whole route. The brilliant-idea state is reset on every jump, so leg 4
+    // can be re-tested from Paris onwards.
+    let cheatBuf = '';
+    let cheatLastMs = -1e9;
+    function cheatJumpToCity(i) {
+      st.ideaShown = false;
+      st.ideaRoute = null;
+      st.ideaStep = '';
+      st.ideaT = 0;
+      st.ideaPick = null;
+      st.ideaInsultText = '';
+      st._ideaPanels = [];
+      st._ideaHoverId = '';
+      st.traffic = [];
+      st.spawnT = 1.2;
+      st.playerX = 0;
+      st.steerLean = 0;
+      st.spin = 0;
+      st.graceT = CRASH_GRACE;
+      if (i <= 0) {
+        st.leg = 0;
+        st.checkpoint = 0;
+        st.position = 0;
+        st.speed = 0;
+        st.phase = 'drive';
+        st.phaseT = 0;
+        return;
+      }
+      st.leg = i - 1;
+      st.checkpoint = i;
+      st.position = legStartSeg(i) * SEG_LEN;
+      st.speed = st.cruiseSpeed * 0.35;
+      st.arrivalCity = i;
+      st.phase = 'arrival';
+      st.phaseT = 0;
+      sfxPickup();
+    }
+    function onKeyDownCheat(e) {
+      if (gameState !== 'bonusminigame') return;
+      if (st.phase !== 'drive' && st.phase !== 'crash') return;
+      if (!e.key || e.key.length !== 1 || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (st.clockMs - cheatLastMs > 1500) cheatBuf = '';
+      cheatLastMs = st.clockMs;
+      cheatBuf = (cheatBuf + e.key.toLowerCase()).slice(-9);
+      for (let i = 0; i < CITIES.length; i++) {
+        if (cheatBuf.endsWith(CITIES[i].name.toLowerCase())) {
+          cheatBuf = '';
+          cheatJumpToCity(i);
+          return;
+        }
+      }
+    }
+    if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('keydown', onKeyDownCheat);
 
     function beginDrive() {
       st.phase = 'drive';
@@ -1474,6 +1580,23 @@
         }
       }
 
+      // The "brilliant idea" scene fires once, partway through the
+      // Paris -> Calais leg (leg 4): the driving pauses for the in-car
+      // conversation on the way to Calais.
+      if (!st.ideaShown && st.leg === 4) {
+        const legStart4 = legStartSeg(4) * SEG_LEN;
+        if ((st.position - legStart4) / (LEG_SEGS * SEG_LEN) >= IDEA_TRIGGER_PROG) {
+          st.ideaShown = true;
+          st.phase = 'idea';
+          st.phaseT = 0;
+          st.ideaT = 0;
+          st.ideaStep = 'adi';
+          st._ideaPanels = [];
+          sfxBeep();
+          return;
+        }
+      }
+
       // reaching the next city
       if (st.leg + 1 < CITIES.length) {
         const legEnd = legStartSeg(st.leg + 1) * SEG_LEN;
@@ -1515,6 +1638,14 @@
         return;
       }
       if (st.arrivalCity === 5) {
+        if (st.ideaRoute === 'dunkirk') {
+          // The brilliant-idea reroute: Dunkirk has no tunnel, so there is no
+          // train/ferry choice - straight onto the ferry to Dover.
+          st.choice = 'ferry';
+          st.phase = 'cinematic';
+          st.phaseT = 0;
+          return;
+        }
         // Calais: choose train or ferry for the Channel crossing
         st.phase = 'choice';
         st.phaseT = 0;
@@ -1531,6 +1662,69 @@
       st.spawnT = 1.0;
       st.phase = 'drive';
       st.phaseT = 0;
+    }
+
+    // ---------------- The "brilliant idea" scene ----------------
+    // A short in-car conversation near Calais. Steps:
+    //   adi    - Adriano: "I have a brilliant idea!"
+    //   mon1   - Monique: "What's that, my love?"
+    //   pop1   - choice: 1 nothing / 2 Dunkirk + ferry
+    //   why    - Monique: "Why should we do that?!"
+    //   pop2   - choice: 1 save 3 krajcár / 2 maybe we shouldn't
+    //   insult - Monique's random idiot insult (after saving the 3 krajcár)
+    //   cong   - "Congratulations! You saved 3 krajcár! ...but made Monique angry."
+    //   bye    - wind-down after backing down, before driving resumes
+    const IDEA_DUR = { adi: 1.9, mon1: 1.5, why: 1.7, insult: 2.4, cong: 3.0, bye: 0.7 };
+
+    function endIdea() {
+      st.phase = 'drive';
+      st.phaseT = 0;
+      st.ideaStep = '';
+      st.ideaT = 0;
+      st._ideaPanels = [];
+      st._ideaHoverId = '';
+      st.speed = st.cruiseSpeed * 0.5;
+    }
+
+    function updateIdea(dts) {
+      st.ideaT += dts;
+      const step = st.ideaStep;
+      if (step === 'pop1' || step === 'pop2') {
+        if (st.ideaPick) {
+          const pick = st.ideaPick;
+          st.ideaPick = null;
+          sfxClick();
+          if (step === 'pop1') {
+            if (pick === 'nothing') { endIdea(); return; }
+            // the Dunkirk suggestion dips her mood straight into the angry range
+            st.mood = Math.max(-1, st.mood - 0.05);
+            st.ideaStep = 'why';
+            st.ideaT = 0;
+          } else {
+            if (pick === 'save3') {
+              // saving the 3 krajcár slams her mood down 50%, plus an insult
+              st.mood = Math.max(-1, st.mood - 0.50);
+              st.ideaInsultText = MONIQUE_IDIOT_INSULTS[Math.floor(Math.random() * MONIQUE_IDIOT_INSULTS.length)];
+              st.ideaStep = 'insult';
+              st.ideaT = 0;
+            } else {
+              // backing down charms her back toward happy
+              st.mood = Math.min(1, st.mood + 0.25);
+              st.ideaStep = 'bye';
+              st.ideaT = 0;
+            }
+          }
+        }
+        return;
+      }
+      if (st.ideaT >= (IDEA_DUR[step] || 0)) {
+        if (step === 'adi') { st.ideaStep = 'mon1'; st.ideaT = 0; }
+        else if (step === 'mon1') { st.ideaStep = 'pop1'; st.ideaT = 0; st._ideaPanels = []; }
+        else if (step === 'why') { st.ideaStep = 'pop2'; st.ideaT = 0; st._ideaPanels = []; }
+        else if (step === 'insult') { st.ideaStep = 'cong'; st.ideaT = 0; }
+        else if (step === 'cong') { st.ideaRoute = 'dunkirk'; endIdea(); }
+        else if (step === 'bye') { endIdea(); }
+      }
     }
 
     function update(dt, time) {
@@ -1592,6 +1786,16 @@
           if (keys.Digit1 || keys.Numpad1) st.choicePick = 'train';
           else if (keys.Digit2 || keys.Numpad2) st.choicePick = 'ferry';
           break;
+        case 'idea':
+          if (st.ideaStep === 'pop1') {
+            if (keys.Digit1 || keys.Numpad1) st.ideaPick = 'nothing';
+            else if (keys.Digit2 || keys.Numpad2) st.ideaPick = 'dunkirk';
+          } else if (st.ideaStep === 'pop2') {
+            if (keys.Digit1 || keys.Numpad1) st.ideaPick = 'save3';
+            else if (keys.Digit2 || keys.Numpad2) st.ideaPick = 'maybe';
+          }
+          updateIdea(dts);
+          break;
         case 'cinematic':
           if (st.phaseT >= 5) afterCrossing();
           break;
@@ -1629,10 +1833,14 @@
       g.font = 'bold ' + Math.round(H * 0.055) + 'px sans-serif';
       const atChannel = st.arrivalCity === 6;
       const onTrain = atChannel && st.choice === 'train';
-      g.fillText(atChannel ? (onTrain ? 'Arrived at Folkestone!' : 'Arrived at Dover!') : 'Welcome to ' + city.name + '!', W / 2, by + bh * 0.46);
+      const atDunkirk = st.arrivalCity === 5 && st.ideaRoute === 'dunkirk';
+      const cityName = atDunkirk ? 'Dunkirk' : city.name;
+      g.fillText(atChannel ? (onTrain ? 'Arrived at Folkestone!' : 'Arrived at Dover!') : 'Welcome to ' + cityName + '!', W / 2, by + bh * 0.46);
       g.fillStyle = '#dfe6e9';
       g.font = Math.round(H * 0.030) + 'px sans-serif';
-      g.fillText(atChannel ? (onTrain ? 'Passport checked in Calais - next leg: London' : 'UK border control ahead - next leg: London') : 'Checkpoint reached - the road goes on', W / 2, by + bh * 0.80);
+      g.fillText(atChannel ? (onTrain ? 'Passport checked in Calais - next leg: London' : 'UK border control ahead - next leg: London')
+        : atDunkirk ? 'Ferry to Dover ahead - no tunnel from here'
+        : 'Checkpoint reached - the road goes on', W / 2, by + bh * 0.80);
       g.restore();
     }
 
@@ -1706,6 +1914,313 @@
       g.font = Math.round(H * 0.024) + 'px sans-serif';
       g.fillText(isMobile ? 'tap a panel' : 'press 1 or 2 - or tap a panel', W / 2, H * 0.72);
       g.restore();
+    }
+
+    // ---------------- The "brilliant idea" in-car scene ----------------
+    // The camera sits at the windscreen looking INTO the cabin: Adriano
+    // drives (viewer's left - the Duster is right-hand drive), Monique is
+    // beside him, and the two kids ride in the back. Scenery scrolls behind
+    // them so the family still feels like they are driving.
+    function wrapText(g, text, maxW) {
+      const words = String(text).split(' ');
+      const lines = [];
+      let line = '';
+      for (const w of words) {
+        const test = line ? line + ' ' + w : w;
+        if (line && g.measureText && g.measureText(test).width > maxW) {
+          lines.push(line);
+          line = w;
+        } else {
+          line = test;
+        }
+      }
+      if (line) lines.push(line);
+      return lines;
+    }
+
+    // A front-facing cabin occupant bust, drawn around a head centre.
+    // o = { skin, hair, shirt, hairLong, mouth, bob }
+    function drawIdeaPerson(g, x, y, s, o) {
+      g.save();
+      g.translate(x, y + (o.bob || 0));
+      g.scale(s, s);
+      const hr = 26;
+      // long hair falls behind the head and shoulders
+      if (o.hairLong) {
+        g.fillStyle = o.hair;
+        g.beginPath(); g.ellipse(0, -2, hr * 1.30, hr * 1.34, 0, 0, Math.PI * 2); g.fill();
+        g.beginPath(); g.ellipse(-hr * 1.04, hr * 0.62, hr * 0.36, hr * 1.00, 0.10, 0, Math.PI * 2); g.fill();
+        g.beginPath(); g.ellipse(hr * 1.04, hr * 0.62, hr * 0.36, hr * 1.00, -0.10, 0, Math.PI * 2); g.fill();
+      }
+      // torso
+      g.fillStyle = o.shirt;
+      if (g.roundRect) { g.beginPath(); g.roundRect(-36, hr - 8, 72, 66, 16); g.fill(); }
+      else g.fillRect(-36, hr - 8, 72, 66);
+      g.fillStyle = 'rgba(0,0,0,0.13)';
+      g.fillRect(-33, hr + 30, 66, 24);
+      // neck, ears, head
+      g.fillStyle = o.skin;
+      g.fillRect(-9, hr - 18, 18, 16);
+      g.beginPath(); g.arc(-hr * 0.96, 0, 5, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.arc(hr * 0.96, 0, 5, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.arc(0, 0, hr, 0, Math.PI * 2); g.fill();
+      // hair cap
+      g.fillStyle = o.hair;
+      g.beginPath(); g.ellipse(0, -hr * 0.42, hr * 1.05, hr * 0.66, 0, Math.PI, Math.PI * 2); g.fill();
+      // eyes
+      g.fillStyle = '#ffffff';
+      g.beginPath(); g.ellipse(-hr * 0.38, -hr * 0.05, 6.2, 7.0, 0, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.ellipse(hr * 0.38, -hr * 0.05, 6.2, 7.0, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#2b1d12';
+      g.beginPath(); g.arc(-hr * 0.38, -hr * 0.03, 2.8, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.arc(hr * 0.38, -hr * 0.03, 2.8, 0, Math.PI * 2); g.fill();
+      // brows
+      g.strokeStyle = o.hair;
+      g.lineWidth = 2.4;
+      if (o.brows === 'angry') {
+        // angry: slanted down towards the nose
+        g.beginPath(); g.moveTo(-hr * 0.56, -hr * 0.44); g.lineTo(-hr * 0.20, -hr * 0.26); g.stroke();
+        g.beginPath(); g.moveTo(hr * 0.20, -hr * 0.26); g.lineTo(hr * 0.56, -hr * 0.44); g.stroke();
+      } else {
+        g.beginPath(); g.moveTo(-hr * 0.56, -hr * 0.34); g.lineTo(-hr * 0.20, -hr * 0.38); g.stroke();
+        g.beginPath(); g.moveTo(hr * 0.20, -hr * 0.38); g.lineTo(hr * 0.56, -hr * 0.34); g.stroke();
+      }
+      // mouth
+      const my = hr * 0.50;
+      g.lineWidth = 2.2;
+      if (o.mouth === 'open') {
+        g.fillStyle = '#8d3b2f';
+        g.beginPath(); g.ellipse(0, my + 2, 6.5, 7.5, 0, 0, Math.PI * 2); g.fill();
+      } else {
+        g.strokeStyle = '#8d3b2f';
+        g.beginPath();
+        if (o.mouth === 'frown') g.arc(0, my + 8, 8, Math.PI * 1.15, Math.PI * 1.85);
+        else if (o.mouth === 'grin') g.arc(0, my - 2, 9, Math.PI * 0.15, Math.PI * 0.85);
+        else g.arc(0, my - 2, 8, Math.PI * 0.2, Math.PI * 0.8);
+        g.stroke();
+      }
+      g.restore();
+    }
+
+    // Stacked choice popup, drawn from Adriano's point of view.
+    function drawIdeaPopup(g, st, title, opts) {
+      g.fillStyle = 'rgba(15,20,30,0.40)';
+      g.fillRect(0, 0, W, H);
+      g.save();
+      g.textAlign = 'center';
+      g.fillStyle = '#ffd166';
+      g.font = 'bold ' + Math.round(H * 0.042) + 'px sans-serif';
+      g.fillText(title, W / 2, H * 0.455);
+      const pw = Math.min(W * 0.62, 560);
+      const ph = H * 0.115;
+      const gap = 14;
+      let y = H * 0.50;
+      st._ideaPanels = [];
+      let hoveredId = '';
+      for (let i = 0; i < opts.length; i++) {
+        const o = opts[i];
+        // hover: same feel as the difficulty selector - edge highlight + grow
+        const hovered = st._mouseIn &&
+          st._mx >= (W - pw) / 2 && st._mx <= (W + pw) / 2 &&
+          st._my >= y && st._my <= y + ph;
+        if (hovered) hoveredId = o.id;
+        const hs = hovered ? 1.05 : 1;
+        const dw = pw * hs, dh = ph * hs;
+        const dx = (W - dw) / 2, dy = y - (dh - ph) / 2;
+        g.save();
+        g.fillStyle = o.color;
+        if (g.roundRect) { g.beginPath(); g.roundRect(dx, dy, dw, dh, 12); g.fill(); }
+        else g.fillRect(dx, dy, dw, dh);
+        if (hovered) {
+          g.fillStyle = 'rgba(255,255,255,0.14)';
+          if (g.roundRect) { g.beginPath(); g.roundRect(dx, dy, dw, dh, 12); g.fill(); }
+          else g.fillRect(dx, dy, dw, dh);
+          g.shadowColor = '#ffd700';
+          g.shadowBlur = 16;
+          g.strokeStyle = '#ffd700';
+          g.lineWidth = 3.5;
+        } else {
+          g.strokeStyle = '#ffffff';
+          g.lineWidth = 2;
+        }
+        if (g.roundRect) { g.beginPath(); g.roundRect(dx, dy, dw, dh, 12); g.stroke(); }
+        else g.strokeRect(dx, dy, dw, dh);
+        g.restore();
+        g.fillStyle = '#ffffff';
+        g.font = 'bold ' + Math.round(H * 0.030) + 'px sans-serif';
+        const lines = wrapText(g, o.text, dw - 36);
+        const lh = Math.round(H * 0.036);
+        let ty = dy + dh / 2 - ((lines.length - 1) * lh) / 2 + Math.round(H * 0.011);
+        for (const ln of lines) { g.fillText(ln, W / 2, ty); ty += lh; }
+        st._ideaPanels.push({ id: o.id, x: dx, y: dy, w: dw, h: dh });
+        y += ph + gap;
+      }
+      if (hoveredId && hoveredId !== st._ideaHoverId && typeof sfxUiHover === 'function') sfxUiHover();
+      st._ideaHoverId = hoveredId;
+      g.font = Math.round(H * 0.024) + 'px sans-serif';
+      g.fillStyle = '#ffd166';
+      g.fillText(isMobile ? 'tap an option' : 'press 1 or 2 - or click an option', W / 2, Math.min(H - 22, y + 24));
+      g.restore();
+    }
+
+    function renderIdeaScene(g, st) {
+      const winter = winterOn();
+      const c0 = CHARACTERS[0];
+      // --- scenery seen through the rear window (scrolls: they are still driving) ---
+      const sky = g.createLinearGradient(0, 0, 0, H * 0.62);
+      sky.addColorStop(0, winter ? '#a7bdd2' : '#6db3f2');
+      sky.addColorStop(1, winter ? '#e2eaf1' : '#d9eef7');
+      g.fillStyle = sky;
+      g.fillRect(0, 0, W, H * 0.62);
+      drawClouds(g, st);
+      // two scrolling hill/field layers (parallax)
+      const scroll = st.clockMs * 0.05;
+      g.fillStyle = winter ? '#cfd8e3' : '#9ccf68';
+      g.beginPath();
+      g.moveTo(0, H * 0.50);
+      for (let x = 0; x <= W; x += 24) {
+        g.lineTo(x, H * 0.50 + Math.sin((x + scroll * 0.6) * 0.008) * 14 + Math.sin((x + scroll * 0.6) * 0.021) * 7);
+      }
+      g.lineTo(W, H * 0.62); g.lineTo(0, H * 0.62);
+      g.closePath(); g.fill();
+      g.fillStyle = winter ? '#e9eef4' : '#79b34a';
+      g.beginPath();
+      g.moveTo(0, H * 0.565);
+      for (let x = 0; x <= W; x += 20) {
+        g.lineTo(x, H * 0.565 + Math.sin((x + scroll) * 0.012) * 10);
+      }
+      g.lineTo(W, H * 0.62); g.lineTo(0, H * 0.62);
+      g.closePath(); g.fill();
+
+      // --- cabin: roof band + rear-view mirror ---
+      g.fillStyle = '#23282e';
+      g.fillRect(0, 0, W, 52);
+      g.fillStyle = '#1b2026';
+      if (g.roundRect) { g.beginPath(); g.roundRect(W / 2 - 70, 10, 140, 30, 8); g.fill(); }
+      else g.fillRect(W / 2 - 70, 10, 140, 30);
+      g.fillStyle = 'rgba(160,190,210,0.35)';
+      if (g.roundRect) { g.beginPath(); g.roundRect(W / 2 - 62, 14, 124, 22, 6); g.fill(); }
+      else g.fillRect(W / 2 - 62, 14, 124, 22);
+
+      const ax = W * 0.30, mx = W * 0.70, headY = H * 0.46, aS = 1.15;
+      const bob = Math.sin(st.clockMs * 0.004) * 2;
+      const bobK = Math.sin(st.clockMs * 0.005 + 1.3) * 2;
+
+      // --- back-seat bench + the two kids (drawn first: they are farther back) ---
+      g.fillStyle = '#3a444f';
+      if (g.roundRect) { g.beginPath(); g.roundRect(W / 2 - 120, H * 0.44, 240, H * 0.34, 14); g.fill(); }
+      else g.fillRect(W / 2 - 120, H * 0.44, 240, H * 0.34);
+      const kS = 0.62, kY = H * 0.435;
+      drawIdeaPerson(g, W / 2 - 40, kY, kS, { skin: '#f5cba7', hair: '#2b1d12', shirt: '#f1c40f', mouth: 'grin', bob: bob * 0.6 });
+      drawIdeaPerson(g, W / 2 + 40, kY, kS, { skin: '#f5cba7', hair: '#6b4226', shirt: '#27ae60', mouth: 'smile', bob: bobK * 0.6 });
+
+      // --- front seat backs + headrests (behind the adults) ---
+      for (const sx of [ax, mx]) {
+        g.fillStyle = '#4a5560';
+        if (g.roundRect) { g.beginPath(); g.roundRect(sx - 75, H * 0.40, 150, H * 0.38, 16); g.fill(); }
+        else g.fillRect(sx - 75, H * 0.40, 150, H * 0.38);
+        g.fillStyle = '#3a444f';
+        if (g.roundRect) { g.beginPath(); g.roundRect(sx - 45, H * 0.335, 90, 46, 12); g.fill(); }
+        else g.fillRect(sx - 45, H * 0.335, 90, 46);
+      }
+
+      // --- Adriano (driver) and Monique ---
+      const adriMouth = st.ideaStep === 'adi' ? 'grin' : (st.ideaStep === 'insult' || st.ideaStep === 'cong' ? 'frown' : 'smile');
+      drawIdeaPerson(g, ax, headY, aS, { skin: c0.skin, hair: c0.hair, shirt: c0.shirt, mouth: adriMouth, bob: bob });
+      // Monique's face: angry (frown + slanted brows) during the whole
+      // Dunkirk argument and whenever her mood is in the red - never smiling
+      // while she is cross with Adriano.
+      const monAngry = (st.ideaStep === 'why' || st.ideaStep === 'insult' || st.ideaStep === 'cong') || st.mood < -0.15;
+      const monMouth = monAngry ? 'frown' : (st.mood > 0.25 ? 'smile' : 'open');
+      drawIdeaPerson(g, mx, headY, aS, { skin: MONIQUE_SKIN, hair: MONIQUE_HAIR, shirt: '#e84393', hairLong: true, mouth: monMouth, brows: monAngry ? 'angry' : null, bob: bobK });
+      // Adriano's hands on the wheel rim
+      g.fillStyle = c0.skin;
+      g.beginPath(); g.arc(ax - 40, headY + 78, 8, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.arc(ax + 40, headY + 78, 8, 0, Math.PI * 2); g.fill();
+
+      // --- dashboard + steering wheel + A-pillars ---
+      g.fillStyle = '#2d3436';
+      g.fillRect(0, H * 0.78, W, H * 0.22);
+      g.fillStyle = 'rgba(255,255,255,0.06)';
+      g.fillRect(0, H * 0.78, W, 6);
+      g.strokeStyle = '#1b2026';
+      g.lineWidth = 10;
+      g.beginPath(); g.arc(ax, headY + 92, 46, 0, Math.PI * 2); g.stroke();
+      g.strokeStyle = '#3a444f';
+      g.lineWidth = 5;
+      g.beginPath(); g.moveTo(ax - 44, headY + 92); g.lineTo(ax + 44, headY + 92); g.stroke();
+      g.beginPath(); g.moveTo(ax, headY + 92); g.lineTo(ax, headY + 136); g.stroke();
+      g.fillStyle = '#23282e';
+      g.beginPath();
+      g.moveTo(0, 0); g.lineTo(64, 0); g.lineTo(20, H); g.lineTo(0, H);
+      g.closePath(); g.fill();
+      g.beginPath();
+      g.moveTo(W, 0); g.lineTo(W - 64, 0); g.lineTo(W - 20, H); g.lineTo(W, H);
+      g.closePath(); g.fill();
+
+      // "on the way to Calais" caption on the roof band
+      g.save();
+      g.textAlign = 'center';
+      g.fillStyle = 'rgba(255,255,255,0.75)';
+      g.font = Math.round(H * 0.026) + 'px sans-serif';
+      g.fillText('On the way to Calais...', W / 2, 34);
+      g.restore();
+      if (winter) drawSnowfall(g, st);
+
+      // --- speech bubbles (drawn over the popup so the speaker stays visible) ---
+      const sc = Math.max(0.85, Math.min(1.25, H / 600));
+      const step = st.ideaStep;
+      const dur = IDEA_DUR[step] || 1;
+      const fade = Math.max(0, Math.min(1, Math.min(st.ideaT / 0.25, (dur - st.ideaT) / 0.4)));
+      if (step === 'adi') {
+        drawSpeechBubble(g, ax, headY - 40, 'I have a brilliant idea!', sc, '#ffe9a8', fade);
+      } else if (step === 'mon1') {
+        drawSpeechBubble(g, mx, headY - 40, "What's that, my love?", sc, '#e3f6ff', fade);
+      } else if (step === 'why') {
+        drawSpeechBubble(g, mx, headY - 40, 'Why should we do that?!', sc, '#ffe9a8', fade);
+      } else if (step === 'insult' && st.ideaInsultText) {
+        drawSpeechBubble(g, mx, headY - 40, st.ideaInsultText, sc, '#ffe9a8', fade);
+      }
+
+      // --- choice popups ---
+      if (step === 'pop1') {
+        drawIdeaPopup(g, st, 'What do you do?', [
+          { id: 'nothing', text: '1. Nothing...', color: '#576574' },
+          { id: 'dunkirk', text: '2. We should go to Dunkirk and take the ferry from there!', color: '#2a9d8f' }
+        ]);
+      } else if (step === 'pop2') {
+        drawIdeaPopup(g, st, 'What do you say?', [
+          { id: 'save3', text: '1. We can save 3 krajcár!', color: '#2a9d8f' },
+          { id: 'maybe', text: "2. Okay, maybe we shouldn't...", color: '#3d5a80' }
+        ]);
+      }
+
+      // --- the congratulations message after saving the 3 krajcár ---
+      if (step === 'cong') {
+        const fade2 = Math.max(0, Math.min(1, Math.min(st.ideaT / 0.25, (3.0 - st.ideaT) / 0.4)));
+        g.save();
+        g.globalAlpha = fade2;
+        g.textAlign = 'center';
+        g.font = 'bold ' + Math.round(H * 0.036) + 'px sans-serif';
+        const l1 = 'Congratulations! You saved 3 krajcár!';
+        const l2 = '...but made Monique angry.';
+        const w1 = g.measureText ? g.measureText(l1).width : l1.length * 14;
+        const w2 = g.measureText ? g.measureText(l2).width : l2.length * 14;
+        const pw2 = Math.max(w1, w2) + 52;
+        const ph2 = 86;
+        g.fillStyle = 'rgba(20,26,40,0.88)';
+        if (g.roundRect) { g.beginPath(); g.roundRect((W - pw2) / 2, H * 0.42, pw2, ph2, 12); g.fill(); }
+        else g.fillRect((W - pw2) / 2, H * 0.42, pw2, ph2);
+        g.strokeStyle = '#ffd166';
+        g.lineWidth = 2;
+        if (g.roundRect) { g.beginPath(); g.roundRect((W - pw2) / 2, H * 0.42, pw2, ph2, 12); g.stroke(); }
+        else g.strokeRect((W - pw2) / 2, H * 0.42, pw2, ph2);
+        g.fillStyle = '#ffd166';
+        g.fillText(l1, W / 2, H * 0.42 + 34);
+        g.fillStyle = '#ff7675';
+        g.fillText(l2, W / 2, H * 0.42 + 64);
+        g.restore();
+      }
     }
 
     function renderCinematic(g, st) {
@@ -1792,7 +2307,8 @@
       g.textAlign = 'center';
       g.fillStyle = '#ffffff';
       g.font = 'bold ' + Math.round(H * 0.045) + 'px sans-serif';
-      g.fillText(st.choice === 'train' ? 'Le Shuttle - Calais to Folkestone' : 'Ferry - Calais to Dover', W / 2, H * 0.12);
+      const ferryFrom = st.ideaRoute === 'dunkirk' ? 'Dunkirk' : 'Calais';
+      g.fillText(st.choice === 'train' ? 'Le Shuttle - Calais to Folkestone' : 'Ferry - ' + ferryFrom + ' to Dover', W / 2, H * 0.12);
       const pw = Math.min(W * 0.5, 420);
       g.fillStyle = 'rgba(255,255,255,0.25)';
       g.fillRect((W - pw) / 2, H * 0.88, pw, 8);
@@ -1944,7 +2460,9 @@
       // from Dover.
       const from = (st.leg === 6 && st.choice === 'train') ? 'Folkestone'
         : CITIES[Math.min(st.leg, CITIES.length - 1)].name;
-      const to = CITIES[Math.min(st.leg + 1, CITIES.length - 1)].name;
+      // The brilliant-idea reroute changes the next stop from Calais to Dunkirk
+      const to = (st.leg === 4 && st.ideaRoute === 'dunkirk') ? 'Dunkirk'
+        : CITIES[Math.min(st.leg + 1, CITIES.length - 1)].name;
       const lw = Math.min(W * 0.44, 340);
       g.fillStyle = 'rgba(20,26,40,0.65)';
       if (g.roundRect) { g.beginPath(); g.roundRect(10, topOff, lw, 48, 8); g.fill(); }
@@ -1992,6 +2510,7 @@
       if (!g || st.phase === 'done') return;
       g.clearRect(0, 0, W, H);
       if (st.phase === 'intro') { renderIntro(g, st); return; }
+      if (st.phase === 'idea') { renderIdeaScene(g, st); return; }
       if (st.phase === 'cinematic') { renderCinematic(g, st); return; }
       if (st.phase === 'finish') { renderFinish(g, st); return; }
       renderRoad(g, track, st);
@@ -2017,6 +2536,11 @@
     function destroy() {
       stopCarEngine();
       if (canvasEl && canvasEl.removeEventListener) canvasEl.removeEventListener('pointerdown', onPointerDown);
+      if (canvasEl && canvasEl.removeEventListener) {
+        canvasEl.removeEventListener('pointermove', onPointerMove);
+        canvasEl.removeEventListener('pointerleave', onPointerLeave);
+      }
+      if (typeof document !== 'undefined' && document.removeEventListener) document.removeEventListener('keydown', onKeyDownCheat);
     }
 
     return {
