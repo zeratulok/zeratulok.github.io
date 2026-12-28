@@ -2469,8 +2469,9 @@
 
     const ETA_PUSH_CD = 3.0; // seconds for Adriano's shove to recharge
 
-    // Adriano's shove attack: a burst that throws every traveller within
-    // reach away from him. Only while he is controllable, and it recharges.
+    // Adriano's shove attack: a wide burst that throws every traveller within
+    // reach away from him - randomly they either stumble back on their feet
+    // or tumble on their bottom. Only while he is controllable, and it recharges.
     function tryEtaPush() {
       const p = st.etaPlayer;
       if (!p || st.etaPushCd > 0 || p.state !== 'walk') return;
@@ -2485,15 +2486,16 @@
         if (n.state !== 'walk') continue;
         const dx = n.x - p.x, dy = n.y - p.y;
         const d = Math.hypot(dx, dy);
-        if (d >= (n.w + p.w) * 0.5 + 24) continue;
+        if (d >= (n.w + p.w) * 0.5 + 85) continue; // wide reach around Adriano
         const len = d || 1;
-        const hard = Math.random() < 0.4;
-        const sp = hard ? W * 0.14 : W * 0.24;
-        n.vx = (dx / len) * sp + (Math.random() - 0.5) * W * 0.03;
-        n.vy = (dy / len) * sp * 0.5 + (Math.random() - 0.5) * W * 0.02;
+        const hard = Math.random() < 0.45; // random per traveller: tumble or stumble
+        const spBase = hard ? W * 0.45 : W * 0.6;
+        const sp = spBase * (0.85 + Math.random() * 0.3); // varied strength per push
+        n.vx = (dx / len) * sp + (Math.random() - 0.5) * W * 0.04;
+        n.vy = (dy / len) * sp * 0.5 + (Math.random() - 0.5) * W * 0.025;
         n.faceDir = n.vx >= 0 ? 1 : -1;
         if (hard) { n.state = 'falling'; n.stateT = 0; n.lieDur = 0.8 + Math.random() * 0.4; }
-        else { n.state = 'shoved'; n.stateT = 0.45; }
+        else { n.state = 'shoved'; n.stateT = 0.65; }
         n.pushCd = 1.0;
       }
     }
@@ -2792,9 +2794,11 @@
       if (st.etaPushPrevCd && !cdNow) { st.etaPushFlash = 0.5; sfxBeep(); }
       st.etaPushPrevCd = cdNow;
       // Cinematic letterbox: bars fade in while Adriano is uncontrollable
-      // (scripted walks, outro) and fade out when he is back under control.
+      // during the scripted ETA gameplay beats (walk-in, scan walk, wait
+      // walk) and fade out when he is back under control. The outro plays
+      // WITHOUT the letterbox.
       const cineStep = st.etaStep === 'enter' || st.etaStep === 'scanwalk' ||
-        st.etaStep === 'waitwalk' || st.etaStep === 'outro';
+        st.etaStep === 'waitwalk';
       st.etaCine += ((cineStep ? 1 : 0) - st.etaCine) * Math.min(1, 3 * dts);
       if (st.etaMsgT > 0) st.etaMsgT = Math.max(0, st.etaMsgT - dts);
       if (st.etaScanFlash > 0) st.etaScanFlash = Math.max(0, st.etaScanFlash - dts);
@@ -3314,7 +3318,7 @@
         g.lineWidth = 3;
         g.beginPath();
         g.arc(st.etaPlayer.x, st.etaPlayer.y - st.etaPlayer.h * 0.5,
-          (st.etaPlayer.w * 0.5 + 18) * (0.5 + k * 0.9), 0, Math.PI * 2);
+          (st.etaPlayer.w * 0.5 + 85) * (0.5 + k * 0.9), 0, Math.PI * 2);
         g.stroke();
       }
       // Adriano's speech bubbles during the scripted beats
@@ -3439,7 +3443,6 @@
         g.fillStyle = 'rgba(0,0,0,' + fa.toFixed(3) + ')';
         g.fillRect(0, 0, W, H);
       }
-      drawEtaLetterbox(g, st);
     }
 
     function updateBorder(dts) {

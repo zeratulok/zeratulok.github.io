@@ -6928,8 +6928,8 @@ function setupInput() {
       if (e.code === 'Space') { e.preventDefault(); finishCharIntro(); }
       return;
     }
-    if ((e.code === 'KeyP' || e.code === 'Escape') && (gameState === 'gameplay' || gameState === 'paused' || gameState === 'bonusminigame')) {
-      if (bonusPopupFor >= 0) closeBonusSelector(); // ESC/P closes the bonus selector first
+    if (e.code === 'Escape' && (gameState === 'gameplay' || gameState === 'paused' || gameState === 'bonusminigame')) {
+      if (bonusPopupFor >= 0) closeBonusSelector(); // ESC closes the bonus selector first
       else togglePause();
       e.preventDefault();
       return;
@@ -8998,7 +8998,7 @@ function startGame(resume) {
   showScreen('difficulty');
 }
 
-// --- Pause (P / ESC) ---
+// --- Pause (ESC) ---
 // Freezes all simulation (clock, timers, physics) while the scene keeps
 // rendering behind a translucent overlay with volume + screen-shake toggles.
 function togglePause() {
