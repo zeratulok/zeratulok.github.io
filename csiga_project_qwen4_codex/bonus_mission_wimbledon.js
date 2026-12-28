@@ -13,11 +13,11 @@
 // The opening is a side-view cinematic: the family walks out of the Szeged
 // house into the parked Dacia Duster and drives off.
 //
-// NOTE for a future mission: the EU->UK visa/passport check mini-game depends
-// on the Channel choice:
-//  - Le Shuttle (train, carries the car): the check happens in FRANCE at
-//    Calais before boarding - the player arrives in Folkestone already cleared.
-//  - Ferry: UK Border Force checks happen on arrival at Dover.
+// NOTE: the border control cinematic (French exit checks + UK immigration,
+// where the family learns they need an ETA) plays before the Channel crossing
+// on BOTH routes - Calais (right after the ferry/Le Shuttle choice) and the
+// Dunkirk reroute (before the ferry). The skeleton ETA screen follows it; the
+// future real visa mini-game will hook into the 'eta' phase.
 (function () {
   'use strict';
   if (typeof BONUS_ENGINES === 'undefined' || typeof CHARACTERS === 'undefined') return;
@@ -83,6 +83,39 @@
     'If I wanted bad decisions I would date your cousin!',
     'Three krajcár and my nerves are gone!'
   ];
+
+  // ---------------- Border control cinematic (EU -> UK) ----------------
+  // Fires when the family reaches Calais (right after the train/ferry choice)
+  // or Dunkirk (before the ferry): a scripted side-view scene - the Duster
+  // with the family inside is stopped first at French border control, then at
+  // UK immigration, where the officer discovers they have no ETA (Electronic
+  // Travel Authorisation, required since 2 April 2025) and sends them to the
+  // waiting area - where the ETA mini-game starts (currently a skeleton).
+  const BORDER_STEPS = [
+    { id: 'approach',  dur: 2.4 },  // drive in from the left, stop at the FR post
+    { id: 'fr_ask',    dur: 2.0 },  // FR officer asks for the passports
+    { id: 'fr_pass',   dur: 3.4 },  // 4 passports fly to the officer
+    { id: 'fr_check',  dur: 1.6 },  // officer checks them (green tick)
+    { id: 'fr_return', dur: 1.8 },  // passports back + "Merci ! Bon voyage !"
+    { id: 'drive_uk',  dur: 2.6 },  // world scrolls right, stop at the UK post
+    { id: 'uk_ask',    dur: 1.8 },  // UK officer: "Passports, please."
+    { id: 'uk_pass',   dur: 3.4 },  // 4 passports again
+    { id: 'uk_check',  dur: 2.2 },  // no ETA on file - red alert
+    { id: 'uk_adi',    dur: 1.6 },  // Adriano: "ETA? What's that?"
+    { id: 'uk_info',   dur: 3.0 },  // officer explains the ETA rule
+    { id: 'uk_wait',   dur: 3.6 },  // waiting area / download / pay / approved
+    { id: 'uk_return', dur: 1.6 },  // passports handed back
+    { id: 'exit',      dur: 2.2 },  // the car turns right and leaves the screen
+    { id: 'fade',      dur: 1.2 }   // fade to black, then the ETA mini-game
+  ];
+  const BORDER_FR_ASK   = 'Vos passeports, s\'il vous pla\u00eet !';
+  const BORDER_FR_OK    = 'Merci ! Bon voyage !';
+  const BORDER_UK_ASK   = 'Passports, please.';
+  const BORDER_UK_NOETA = 'Hmm... you have no ETA on file!';
+  const BORDER_ADI_ETA  = 'ETA? What\'s that?';
+  const BORDER_UK_INFO  = 'Since 2 April 2025, you need an ETA to travel to the UK.';
+  const BORDER_UK_WAIT1 = 'Go to the waiting area and download the application.';
+  const BORDER_UK_WAIT2 = 'Pay the fee - you can enter once it\'s approved.';
   // Monique's face palette (the wife in the Duster - see the intro family).
   const MONIQUE_SKIN = '#f5cba7';
   const MONIQUE_HAIR = '#2b1d12';
@@ -1185,6 +1218,13 @@
       expert:       { spawnEvery: 1.1, maxCars: 9, trafficSpeed: 1.25, cruiseMul: 1.8 }
     }[diff] || { spawnEvery: 1.6, maxCars: 7, trafficSpeed: 1.0, cruiseMul: 1.4 };
 
+    // ETA mini-game timings scale with difficulty (download 5-10s per spec)
+    const etaDur = {
+      beginner:     { download: 5.0, upload: 4.0, connect: 3.0 },
+      intermediate: { download: 7.0, upload: 5.5, connect: 3.5 },
+      expert:       { download: 9.5, upload: 6.5, connect: 4.0 }
+    }[diff] || { download: 7.0, upload: 5.5, connect: 3.5 };
+
     const hints = isMobile ? [
       'Steer with the d-pad on the left',
       'Tap the BOOST icon (or FIRE) for a speed burst',
@@ -1197,6 +1237,22 @@
       'Dodge the traffic - a crash costs a little ground',
       'Watch the horizon: the next city grows as you approach',
       'Off-road? You slow right down - stay on the tarmac'
+    ];
+
+    const etaHints = isMobile ? [
+      'Move with the d-pad to find the blinking signal spots',
+      'Stay inside a spot to download the ETA app',
+      'Watch out - other travellers shove each other!',
+      'Tap the PUSH button to shove nearby travellers away (it recharges)',
+      'A hard push resets your download to 0%',
+      'After the download, find signal again to upload'
+    ] : [
+      'Move with WASD or the arrows to find the blinking signal spots',
+      'Stay inside a spot to download the ETA app',
+      'Watch out - other travellers shove each other!',
+      'Press SPACE to shove nearby travellers away (it recharges)',
+      'A hard push resets your download to 0%',
+      'After the download, find signal again to upload'
     ];
 
     const st = {
@@ -1245,9 +1301,46 @@
       ideaInsultText: '', // Monique's random idiot insult for the save-3 reply
       _ideaPanels: [],    // clickable option rects, filled by drawIdeaPopup
       _ideaHoverId: '',   // option currently hovered in the popup (hover fx + tick)
+      // The border control cinematic + the (skeleton) ETA mini-game
+      borderStep: 0,       // index into BORDER_STEPS
+      borderT: 0,          // seconds in the current border step
+      borderScroll: 0,     // world px scrolled while driving to the UK post
+      borderPassSent: 0,   // passports launched so far in a hand-over step
+      borderPassBack: 0,   // passports returned so far in a return step
+      etaT: 0,             // seconds on the ETA waiting-area screen
+      etaPick: false,      // the ETA button was clicked
+      _etaPanel: null,     // the button rect (filled by renderEta)
+      _etaHover: false,    // hover state for the button fx
+      // ETA mini-game state (waiting-room signal hunt)
+      etaStep: '',          // sub-step machine inside the mini-game
+      etaT2: 0,             // seconds in the current eta sub-step
+      etaProgress: 0,       // 0..1 download/upload/connect progress
+      etaPlayer: null,      // Adriano's avatar state
+      etaNpcs: [],          // civilian signal-hunters
+      etaZones: [],         // strong-signal areas
+      etaPopup: null,       // {title, sub, t, dur, next}
+      etaMsg: '', etaMsgT: 0,
+      etaScanN: 0,          // passports scanned so far (0..4)
+      etaFlights: [],       // passports in flight during scan
+      etaAuto: null,        // {x,y} auto-walk target for scripted steps
+      etaFade: 0,           // outro fade-out timer
+      etaOutroT: 0,         // seconds in the outro car scene
+      etaScanT: 0,          // scan-animation timer inside the scanwalk step
+      etaWaitT: 0,        // corner-wait timer inside the waitwalk step
+      etaScanFlash: 0,      // scanner beam flash timer
+      etaPushCd: 0,         // recharge timer for Adriano's shove attack
+      etaPushFlash: 0,      // glow timer when the shove recharges
+      etaPushFx: 0,         // expanding ring effect after a shove
+      etaPushPrevCd: false, // previous recharge state (flash when ready)
+      _etaPushRect: null,   // the on-screen shove-button rect (hit test)
+      etaCine: 0,          // 0..1 cinematic letterbox fade level
+      etaOutroPass: 0,      // passports launched to the officer in the outro
+      etaOutroBack: 0,      // passports launched back in the outro
+      etaOutroSaid: false,  // farewell bubble shown once
       _mx: 0, _my: 0,     // last pointer position, in canvas coords (for hover)
       _mouseIn: false,    // pointer currently over the canvas
       skipRequested: false,
+      _skipPrev: false,    // edge tracking for the Space/Enter skip key
       engineStarted: false,
       hintIdx: 0, hintT: 0, hintText: '',
       // render scratch buffers, filled by renderRoad every frame
@@ -1265,6 +1358,26 @@
     function onPointerDown(e) {
       if (gameState !== 'bonusminigame') return;
       if (st.phase === 'intro') { st.skipRequested = true; return; }
+      if (st.phase === 'border') { st.skipRequested = true; return; }
+      if (st.phase === 'eta') {
+        const rect = canvasEl && canvasEl.getBoundingClientRect ? canvasEl.getBoundingClientRect() : null;
+        const px = rect && rect.width ? (e.clientX - rect.left) * (W / rect.width) : (e.clientX || 0);
+        const py = rect && rect.height ? (e.clientY - rect.top) * (H / rect.height) : (e.clientY || 0);
+        const p = st._etaPanel;
+        if (p && px >= p.x && px <= p.x + p.w && py >= p.y && py <= p.y + p.h) st.etaPick = true;
+        return;
+      }
+      if (st.phase === 'etagame') {
+        // a tap advances a popup (short guard so it cannot be skipped instantly)
+        if (st.etaPopup && st.etaPopup.t > 0.4) { st.etaPopup.t = st.etaPopup.dur; return; }
+        // a tap on the PUSH button shoves nearby travellers away
+        const rect = canvasEl && canvasEl.getBoundingClientRect ? canvasEl.getBoundingClientRect() : null;
+        const px = rect && rect.width ? (e.clientX - rect.left) * (W / rect.width) : (e.clientX || 0);
+        const py = rect && rect.height ? (e.clientY - rect.top) * (H / rect.height) : (e.clientY || 0);
+        const r = st._etaPushRect;
+        if (r && px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h) tryEtaPush();
+        return;
+      }
       if (st.phase === 'choice') {
         const rect = canvasEl && canvasEl.getBoundingClientRect ? canvasEl.getBoundingClientRect() : null;
         const px = rect && rect.width ? (e.clientX - rect.left) * (W / rect.width) : (e.clientX || 0);
@@ -1360,6 +1473,13 @@
       if (st.clockMs - cheatLastMs > 1500) cheatBuf = '';
       cheatLastMs = st.clockMs;
       cheatBuf = (cheatBuf + e.key.toLowerCase()).slice(-9);
+      // test cheat: jump straight to the border control cinematic
+      if (cheatBuf.endsWith('border')) {
+        cheatBuf = '';
+        if (!st.choice) st.choice = 'ferry';
+        startBorder();
+        return;
+      }
       for (let i = 0; i < CITIES.length; i++) {
         if (cheatBuf.endsWith(CITIES[i].name.toLowerCase())) {
           cheatBuf = '';
@@ -1426,9 +1546,9 @@
       st.phase = 'arrival';
       st.phaseT = 0;
       sfxPickup();
-      // NOTE: ferry players face UK Border Force here at Dover; Le Shuttle
-      // (train) players were already passport-checked in Calais (FR) before
-      // boarding - hook the future visa mini-game accordingly.
+      // NOTE: both routes already passed the border control cinematic (FR
+      // exit checks + UK immigration / ETA) before crossing, so Dover is
+      // reached cleared. The future visa mini-game hooks into the 'eta' phase.
     }
 
     function updateDrive(dts) {
@@ -1640,13 +1760,13 @@
       if (st.arrivalCity === 5) {
         if (st.ideaRoute === 'dunkirk') {
           // The brilliant-idea reroute: Dunkirk has no tunnel, so there is no
-          // train/ferry choice - straight onto the ferry to Dover.
+          // train/ferry choice - border control first, then the ferry to Dover.
           st.choice = 'ferry';
-          st.phase = 'cinematic';
-          st.phaseT = 0;
+          startBorder();
           return;
         }
-        // Calais: choose train or ferry for the Channel crossing
+        // Calais: choose train or ferry for the Channel crossing; the border
+        // control cinematic plays right after the choice.
         st.phase = 'choice';
         st.phaseT = 0;
         st._panels = [];
@@ -1735,7 +1855,8 @@
       // rotating hints: 3.5s visible, 1s gap, only while driving
       st.hintT += dts;
       if (st.hintT >= 4.5) { st.hintT -= 4.5; st.hintIdx = (st.hintIdx + 1) % hints.length; }
-      st.hintText = (st.phase === 'drive' && st.hintT < 3.5) ? hints[st.hintIdx] : '';
+      st.hintText = (st.phase === 'drive' && st.hintT < 3.5) ? hints[st.hintIdx]
+        : (st.phase === 'etagame' && st.hintT < 3.5) ? etaHints[st.hintIdx % etaHints.length] : '';
 
       // Boost: Space / Shift / FIRE on a rising edge triggers a timed burst;
       // the burst recharges over BOOST_COOLDOWN seconds.
@@ -1759,12 +1880,16 @@
         st.moodBubbleCd = 7;
       }
 
-      if (st.skipRequested) { st.skipRequested = false; if (st.phase === 'intro') beginDrive(); }
+      if (st.skipRequested) {
+        st.skipRequested = false;
+        if (st.phase === 'intro') beginDrive();
+        else if (st.phase === 'border') startEta();
+      }
       if (st.choicePick) {
         st.choice = st.choicePick;
         st.choicePick = null;
-        st.phase = 'cinematic';
-        st.phaseT = 0;
+        // the border control cinematic plays before the Channel crossing
+        startBorder();
         sfxClick();
       }
 
@@ -1798,6 +1923,20 @@
           break;
         case 'cinematic':
           if (st.phaseT >= 5) afterCrossing();
+          break;
+        case 'border':
+          updateBorder(dts);
+          if ((keys.Space || keys.Enter) && !st._skipPrev) startEta();
+          st._skipPrev = !!(keys.Space || keys.Enter);
+          break;
+        case 'eta':
+          st.etaT += dts;
+          const etaKey = !!(keys.Space || keys.Enter || touchState.fire);
+          if (st.etaPick || (etaKey && !st._skipPrev)) startEtaGame();
+          st._skipPrev = etaKey;
+          break;
+        case 'etagame':
+          updateEtaGame(dts);
           break;
         case 'finish':
           if (st.phaseT >= 4.5 && st.phase === 'finish') {
@@ -2223,6 +2362,1610 @@
       }
     }
 
+    // ---------------- Border control cinematic + ETA skeleton mini-game ----
+    // Both routes (the Calais ferry/Le Shuttle choice and the Dunkirk ferry
+    // reroute) pass through this scripted border scene before the Channel
+    // crossing: French exit checks first, then UK immigration - where the
+    // family learns they need an ETA (Electronic Travel Authorisation,
+    // mandatory since 2 April 2025). The ETA screen is a placeholder until
+    // the real mini-game instructions arrive.
+    function startBorder() {
+      st.phase = 'border';
+      st.phaseT = 0;
+      st.borderStep = 0;
+      st.borderT = 0;
+      st.borderScroll = 0;
+      st.borderPassSent = 0;
+      st.borderPassBack = 0;
+      st.traffic = [];
+      st.speed = 0;
+      sfxBeep();
+    }
+
+    function startEta() {
+      st.phase = 'eta';
+      st.phaseT = 0;
+      st.etaT = 0;
+      st.etaPick = false;
+      st._etaPanel = null;
+      st._etaHover = false;
+      sfxPickup();
+    }
+
+    function completeEta() {
+      st.etaPick = false;
+      sfxClick();
+      sfxMission();
+      st.phase = 'cinematic';
+      st.phaseT = 0;
+    }
+
+    // ---------------- ETA mini-game: the waiting-room signal hunt ----------------
+    // Reception is terrible at the border waiting area. Adriano must reach the
+    // blinking strong-signal spots while other travellers shove each other away:
+    //   enter -> seek -> downloading -> (popup) -> scanwalk -> toUpload ->
+    //   uploading -> (popup) -> waitwalk -> toConnect -> connecting ->
+    //   (popup) -> outro -> the Channel crossing cinematic (as before).
+    // Download/upload/connect progress only advances while Adriano stands
+    // inside a signal zone in a stable state; any shove resets it to 0%.
+
+    function etaFloorBand() {
+      return { top: H * 0.60, bot: H * 0.93 };
+    }
+
+    function etaZoneAt(x, y) {
+      const zs = st.etaZones;
+      for (let i = 0; i < zs.length; i++) {
+        const z = zs[i];
+        const dx = (x - z.x) / z.rx, dy = (y - z.y) / z.ry;
+        if (dx * dx + dy * dy <= 1) return i;
+      }
+      return -1;
+    }
+
+    function etaNearestZoneDist(x, y) {
+      let best = 1e9;
+      for (const z of st.etaZones) {
+        const d = Math.hypot((x - z.x) / z.rx, (y - z.y) / z.ry);
+        if (d < best) best = d;
+      }
+      return best; // ~1.0 at a zone edge, 0 inside
+    }
+
+    function etaSignalBars(x, y) {
+      if (etaZoneAt(x, y) >= 0) return 4;
+      const d = etaNearestZoneDist(x, y);
+      const range = 2.6; // zone-radius multiples where the signal dies
+      if (d >= range) return 0;
+      return Math.max(1, Math.round(3 * (1 - d / range)));
+    }
+
+    function etaStepDur() {
+      if (st.etaStep === 'downloading') return etaDur.download;
+      if (st.etaStep === 'uploading') return etaDur.upload;
+      return etaDur.connect;
+    }
+
+    function etaStepLabel() {
+      if (st.etaStep === 'downloading') return 'Downloading the ETA app';
+      if (st.etaStep === 'uploading') return 'Uploading the passports';
+      return 'Connecting - refreshing status';
+    }
+
+    function setEtaStep(name) {
+      st.etaStep = name;
+      st.etaT2 = 0;
+    }
+
+    function showEtaPopup(title, sub, next, dur) {
+      st.etaPopup = { title: title, sub: sub, t: 0, dur: dur || 2.6, next: next };
+      sfxMission();
+    }
+
+    function etaToast(text, dur) {
+      st.etaMsg = text;
+      st.etaMsgT = dur || 2.2;
+    }
+
+    const ETA_PUSH_CD = 3.0; // seconds for Adriano's shove to recharge
+
+    // Adriano's shove attack: a burst that throws every traveller within
+    // reach away from him. Only while he is controllable, and it recharges.
+    function tryEtaPush() {
+      const p = st.etaPlayer;
+      if (!p || st.etaPushCd > 0 || p.state !== 'walk') return;
+      const pushable = st.etaStep === 'seek' || st.etaStep === 'toUpload' ||
+        st.etaStep === 'toConnect' || st.etaStep === 'downloading' ||
+        st.etaStep === 'uploading' || st.etaStep === 'connecting';
+      if (!pushable) return;
+      st.etaPushCd = ETA_PUSH_CD;
+      st.etaPushFx = 0.35;
+      playSfx('hit', 0.5);
+      for (const n of st.etaNpcs) {
+        if (n.state !== 'walk') continue;
+        const dx = n.x - p.x, dy = n.y - p.y;
+        const d = Math.hypot(dx, dy);
+        if (d >= (n.w + p.w) * 0.5 + 24) continue;
+        const len = d || 1;
+        const hard = Math.random() < 0.4;
+        const sp = hard ? W * 0.14 : W * 0.24;
+        n.vx = (dx / len) * sp + (Math.random() - 0.5) * W * 0.03;
+        n.vy = (dy / len) * sp * 0.5 + (Math.random() - 0.5) * W * 0.02;
+        n.faceDir = n.vx >= 0 ? 1 : -1;
+        if (hard) { n.state = 'falling'; n.stateT = 0; n.lieDur = 0.8 + Math.random() * 0.4; }
+        else { n.state = 'shoved'; n.stateT = 0.45; }
+        n.pushCd = 1.0;
+      }
+    }
+
+    function startEtaGame() {
+      st.etaPick = false;
+      sfxClick();
+      st.phase = 'etagame';
+      st.phaseT = 0;
+      setEtaStep('enter');
+      st.etaProgress = 0;
+      st.etaPopup = null;
+      st.etaMsg = '';
+      st.etaMsgT = 0;
+      st.etaScanN = 0;
+      st.etaScanT = 0;
+      st.etaWaitT = 0;
+      st.etaFlights = [];
+      st.etaAuto = null;
+      st.etaPushCd = 0;
+      st.etaPushFlash = 0;
+      st.etaPushFx = 0;
+      st.etaPushPrevCd = false;
+      st._etaPushRect = null;
+      st.etaFade = 0;
+      st.etaOutroT = 0;
+      st.etaOutroPass = 0;
+      st.etaOutroBack = 0;
+      st.etaOutroSaid = false;
+      st._skipPrev = false;
+      st.hintT = 0;
+      const band = etaFloorBand();
+      const r = Math.min(W, H) * 0.095;
+      st.etaZones = [
+        { x: W * 0.18, y: band.top + (band.bot - band.top) * 0.32, rx: r, ry: r * 0.5 },
+        { x: W * 0.50, y: band.top + (band.bot - band.top) * 0.78, rx: r, ry: r * 0.5 },
+        { x: W * 0.82, y: band.top + (band.bot - band.top) * 0.30, rx: r, ry: r * 0.5 }
+      ];
+      const a = CHARACTERS[0];
+      st.etaPlayer = {
+        x: W * 0.05, y: band.bot - 4, w: 45, h: 78,
+        pal: { skin: a.skin, shirt: a.shirt, pants: a.pants, hair: a.hair },
+        female: false, hairLen: 0,
+        state: 'walk', stateT: 0, vx: 0, vy: 0,
+        walkPhase: 0, moving: false, faceDir: 1, pushCd: 0, lieDur: 0
+      };
+      st.etaNpcs = makeEtaNpcs(band);
+    }
+
+    function makeEtaNpcs(band) {
+      const defs = [
+        { pal: { skin: '#edbb99', shirt: '#9b59b6', pants: '#34495e', hair: '#f1c40f' }, female: true, hairLen: 18 },
+        { pal: { skin: '#f5cba7', shirt: '#e67e22', pants: '#2c3e50', hair: '#6b4226' }, female: false, hairLen: 0 },
+        { pal: { skin: '#edbb99', shirt: '#e74c3c', pants: '#2c3e50', hair: '#8e44ad' }, female: true, hairLen: 22 },
+        { pal: { skin: '#f5cba7', shirt: '#16a085', pants: '#7f8c8d', hair: '#2b1d12' }, female: false, hairLen: 0 },
+        { pal: { skin: '#edbb99', shirt: '#2980b9', pants: '#34495e', hair: '#d35400' }, female: true, hairLen: 15 }
+      ];
+      const npcs = [];
+      for (let i = 0; i < defs.length; i++) {
+        const d = defs[i];
+        npcs.push({
+          x: W * (0.14 + 0.18 * i),
+          y: band.top + (band.bot - band.top) * (0.2 + 0.6 * ((i * 37 % 10) / 10)),
+          w: 39, h: 66 + (i % 2) * 6,
+          pal: d.pal, female: d.female, hairLen: d.hairLen,
+          zone: (i + 1) % 3,
+          state: 'walk', stateT: 0, vx: 0, vy: 0,
+          walkPhase: Math.random() * 6, moving: false, faceDir: 1,
+          pushCd: 0.8 + Math.random(), lingerT: 0, lieDur: 0
+        });
+      }
+      return npcs;
+    }
+
+    // Advance a shoved/fallen entity through shove -> fall -> lie -> get-up.
+    // Returns true once the entity is back on its feet.
+    function updateEtaPushState(e, dts) {
+      if (e.state === 'shoved') {
+        e.x += e.vx * dts;
+        e.y += e.vy * dts;
+        e.vx *= Math.max(0, 1 - 6 * dts);
+        e.vy *= Math.max(0, 1 - 6 * dts);
+        e.stateT -= dts;
+        if (e.stateT <= 0) { e.state = 'walk'; e.vx = 0; e.vy = 0; }
+        return false;
+      }
+      if (e.state === 'falling') {
+        e.stateT += dts;
+        e.x += e.vx * dts * 0.4;
+        if (e.stateT >= 0.35) { e.state = 'lying'; e.stateT = 0; }
+        return false;
+      }
+      if (e.state === 'lying') {
+        e.stateT += dts;
+        if (e.stateT >= e.lieDur) { e.state = 'getup'; e.stateT = 0; }
+        return false;
+      }
+      if (e.state === 'getup') {
+        e.stateT += dts;
+        if (e.stateT >= 0.5) { e.state = 'walk'; e.stateT = 0; }
+        return false;
+      }
+      return true;
+    }
+
+    // A shove between two travellers competing for the same signal spot:
+    // 70% light (knockback, then resume walking), 30% hard (fall on their
+    // bottom, lie for a moment, get up and walk back).
+    function etaTryPush(a, b) {
+      if (a.pushCd > 0 || b.pushCd > 0) return;
+      if (a.state !== 'walk' || b.state !== 'walk') return;
+      const da = etaNearestZoneDist(a.x, a.y);
+      const db = etaNearestZoneDist(b.x, b.y);
+      let pusher = a, pushed = b;
+      const aIsPlayer = a === st.etaPlayer;
+      if (aIsPlayer || b === st.etaPlayer) {
+        // Desperation rule: signal-hunters shove Adriano out aggressively.
+        // If he is standing inside a signal zone, an NPC always wins the
+        // shove no matter who is closer - he can never camp there safely.
+        const npc = aIsPlayer ? b : a;
+        const adri = aIsPlayer ? a : b;
+        if (etaNearestZoneDist(adri.x, adri.y) < 1.0) { pusher = npc; pushed = adri; }
+        else if (db < da - 0.05) { pusher = b; pushed = a; }
+        else if (Math.abs(da - db) <= 0.05 && Math.random() < 0.5) { pusher = b; pushed = a; }
+      } else {
+        if (db < da - 0.05) { pusher = b; pushed = a; }
+        else if (Math.abs(da - db) <= 0.05 && Math.random() < 0.5) { pusher = b; pushed = a; }
+      }
+      const dx = pushed.x - pusher.x;
+      const dy = pushed.y - pusher.y;
+      const len = Math.hypot(dx, dy) || 1;
+      // Shoves aimed at Adriano inside a zone are meaner: higher hard-push
+      // chance and stronger knockback, so he really gets thrown out.
+      const desperate = pushed === st.etaPlayer && etaNearestZoneDist(pushed.x, pushed.y) < 1.0;
+      const hard = Math.random() < (desperate ? 0.5 : 0.3);
+      const sp = hard ? (desperate ? W * 0.13 : W * 0.09) : (desperate ? W * 0.26 : W * 0.20);
+      pushed.vx = (dx / len) * sp + (Math.random() - 0.5) * W * 0.03;
+      pushed.vy = (dy / len) * sp * 0.5 + (Math.random() - 0.5) * W * 0.02;
+      pushed.faceDir = pushed.vx >= 0 ? 1 : -1; // fall away from the pusher
+      if (hard) {
+        pushed.state = 'falling';
+        pushed.stateT = 0;
+        pushed.lieDur = 1.0 + Math.random() * 0.4;
+      } else {
+        pushed.state = 'shoved';
+        pushed.stateT = 0.45;
+      }
+      pusher.pushCd = 1.6 + Math.random() * 1.4;
+      pushed.pushCd = 0.9;
+      playSfx('hit', 0.4);
+    }
+
+    function updateEtaNpcs(dts) {
+      const band = etaFloorBand();
+      for (const e of st.etaNpcs) {
+        e.pushCd = Math.max(0, e.pushCd - dts);
+        if (!updateEtaPushState(e, dts)) {
+          e.x = Math.max(W * 0.04, Math.min(W * 0.96, e.x));
+          e.y = Math.max(band.top + 6, Math.min(band.bot, e.y));
+          e.moving = e.state === 'shoved';
+          if (e.state === 'shoved') e.walkPhase += dts * 14;
+          continue;
+        }
+        if (e.state === 'linger') {
+          e.lingerT -= dts;
+          e.moving = false;
+          if (e.lingerT <= 0) {
+            let z = e.zone;
+            while (z === e.zone) z = Math.floor(Math.random() * st.etaZones.length);
+            e.zone = z;
+            e.state = 'walk';
+          }
+          continue;
+        }
+        const z = st.etaZones[e.zone % st.etaZones.length];
+        const dx = z.x - e.x, dy = z.y - e.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 16) {
+          e.state = 'linger';
+          e.lingerT = 1.1 + Math.random() * 1.5;
+          e.moving = false;
+        } else {
+          const sp = W * 0.10;
+          e.x += (dx / dist) * sp * dts;
+          e.y += (dy / dist) * sp * dts;
+          e.faceDir = dx >= 0 ? 1 : -1;
+          e.moving = true;
+          e.walkPhase += dts * 10;
+        }
+        e.x = Math.max(W * 0.04, Math.min(W * 0.96, e.x));
+        e.y = Math.max(band.top + 6, Math.min(band.bot, e.y));
+      }
+      // shove checks: NPC vs NPC (same-spot competition) and NPC vs Adriano
+      const interactive = st.etaStep === 'seek' || st.etaStep === 'toUpload' ||
+        st.etaStep === 'toConnect' || st.etaStep === 'downloading' ||
+        st.etaStep === 'uploading' || st.etaStep === 'connecting';
+      const p = st.etaPlayer;
+      for (let i = 0; i < st.etaNpcs.length; i++) {
+        for (let j = i + 1; j < st.etaNpcs.length; j++) {
+          const a = st.etaNpcs[i], b = st.etaNpcs[j];
+          if (a.zone !== b.zone) continue;
+          if (Math.hypot(a.x - b.x, a.y - b.y) < (a.w + b.w) * 0.5 + 6) etaTryPush(a, b);
+        }
+        const n = st.etaNpcs[i];
+        if (interactive && p.state === 'walk' &&
+            Math.hypot(n.x - p.x, n.y - p.y) < (n.w + p.w) * 0.5 + 6) {
+          etaTryPush(n, p);
+        }
+      }
+    }
+
+    function moveEtaPlayer(p, dts) {
+      p.pushCd = Math.max(0, p.pushCd - dts);
+      if (!updateEtaPushState(p, dts)) {
+        const band = etaFloorBand();
+        p.x = Math.max(W * 0.04, Math.min(W * 0.96, p.x));
+        p.y = Math.max(band.top + 6, Math.min(band.bot, p.y));
+        p.moving = p.state === 'shoved';
+        if (p.state === 'shoved') p.walkPhase += dts * 14;
+        return;
+      }
+      let mx = 0, my = 0;
+      if (keys.ArrowLeft || keys.KeyA || touchState.left) mx -= 1;
+      if (keys.ArrowRight || keys.KeyD || touchState.right) mx += 1;
+      if (keys.ArrowUp || keys.KeyW || touchState.up) my -= 1;
+      if (keys.ArrowDown || keys.KeyS || touchState.down) my += 1;
+      const band = etaFloorBand();
+      if (mx !== 0 || my !== 0) {
+        const len = Math.hypot(mx, my);
+        const sp = W * 0.13;
+        p.x += (mx / len) * sp * dts;
+        p.y += (my / len) * sp * dts;
+        p.faceDir = mx !== 0 ? (mx > 0 ? 1 : -1) : p.faceDir;
+        p.moving = true;
+        p.walkPhase += dts * 10;
+      } else {
+        p.moving = false;
+      }
+      p.x = Math.max(W * 0.04, Math.min(W * 0.96, p.x));
+      p.y = Math.max(band.top + 6, Math.min(band.bot, p.y));
+    }
+
+    function launchEtaFlight(kind) {
+      const p = st.etaPlayer;
+      const band = etaFloorBand();
+      const pw = Math.max(40, W * 0.055), ph = pw * 1.7;
+      const phoneC = { x: 16 + pw / 2, y: 14 + ph / 2 };
+      const os = H * 0.0016;
+      const hand = { x: W * 0.57 - 34 * os, y: H * 0.80 - 2 - 52 * os };
+      let p0, p1;
+      if (kind === 'scan') {
+        p0 = { x: W * 0.12 + 30, y: band.bot - 16 };
+        p1 = phoneC;
+      } else if (kind === 'outro_in') {
+        p0 = { x: W * 0.46 - 10, y: H * 0.80 - 40 };
+        p1 = hand;
+      } else {
+        p0 = hand;
+        p1 = { x: W * 0.46 - 10, y: H * 0.80 - 40 };
+      }
+      st.etaFlights.push({ kind: kind, p0: p0, p1: p1, t: 0, dur: kind === 'scan' ? 0.6 : 0.5 });
+    }
+
+    function updateEtaFlights(dts) {
+      for (let i = st.etaFlights.length - 1; i >= 0; i--) {
+        const f = st.etaFlights[i];
+        f.t += dts;
+        if (f.t >= f.dur) {
+          st.etaFlights.splice(i, 1);
+          if (f.kind === 'scan') { st.etaScanN++; st.etaScanFlash = 0.3; sfxBeep(); }
+        }
+      }
+    }
+
+    function onEtaProgressDone() {
+      if (st.etaStep === 'downloading') {
+        showEtaPopup('ETA app downloaded!', 'Now scan all 4 passports with the app.', 'scanwalk', 2.6);
+        sfxPickup();
+      } else if (st.etaStep === 'uploading') {
+        showEtaPopup('All passports uploaded!', 'Sent for validation - now wait for the approval.', 'waitwalk', 2.6);
+        sfxPickup();
+      } else {
+        showEtaPopup('ETA APPROVED!', 'Verification successful - back to the car!', 'outro', 2.8);
+        sfxCoin();
+      }
+    }
+
+    function updateEtaGame(dts) {
+      const p = st.etaPlayer;
+      st.etaT2 += dts;
+      // shove-attack recharge bookkeeping (flash + beep the moment it is ready)
+      if (st.etaPushCd > 0) st.etaPushCd = Math.max(0, st.etaPushCd - dts);
+      if (st.etaPushFx > 0) st.etaPushFx = Math.max(0, st.etaPushFx - dts);
+      if (st.etaPushFlash > 0) st.etaPushFlash = Math.max(0, st.etaPushFlash - dts);
+      const cdNow = st.etaPushCd > 0;
+      if (st.etaPushPrevCd && !cdNow) { st.etaPushFlash = 0.5; sfxBeep(); }
+      st.etaPushPrevCd = cdNow;
+      // Cinematic letterbox: bars fade in while Adriano is uncontrollable
+      // (scripted walks, outro) and fade out when he is back under control.
+      const cineStep = st.etaStep === 'enter' || st.etaStep === 'scanwalk' ||
+        st.etaStep === 'waitwalk' || st.etaStep === 'outro';
+      st.etaCine += ((cineStep ? 1 : 0) - st.etaCine) * Math.min(1, 3 * dts);
+      if (st.etaMsgT > 0) st.etaMsgT = Math.max(0, st.etaMsgT - dts);
+      if (st.etaScanFlash > 0) st.etaScanFlash = Math.max(0, st.etaScanFlash - dts);
+
+      // popups freeze the world; Space/tap or the timer advances them.
+      // The skip rising-edge is tracked every frame (not only while a popup
+      // is up), so a stale held key from a previous popup cannot swallow the
+      // next Space/tap press.
+      const skip = !!(keys.Space || keys.Enter || touchState.fire);
+      const skipEdge = skip && !st._skipPrev;
+      st._skipPrev = skip;
+      if (st.etaPopup) {
+        st.etaPopup.t += dts;
+        if (st.etaPopup.t >= st.etaPopup.dur || skipEdge) {
+          const next = st.etaPopup.next;
+          st.etaPopup = null;
+          setEtaStep(next);
+        }
+        return;
+      }
+
+      // Space (rising edge) shoves nearby travellers away - the popup branch
+      // above freezes the world, so the two can never fight over one press.
+      const pushable = st.etaStep === 'seek' || st.etaStep === 'toUpload' ||
+        st.etaStep === 'toConnect' || st.etaStep === 'downloading' ||
+        st.etaStep === 'uploading' || st.etaStep === 'connecting';
+      if (skipEdge && pushable) tryEtaPush();
+
+      updateEtaNpcs(dts);
+      updateEtaFlights(dts);
+
+      switch (st.etaStep) {
+        case 'enter': {
+          // establishing shot: Adriano walks in from the left edge
+          p.moving = p.x < W * 0.13;
+          if (p.moving) {
+            p.x += W * 0.10 * dts;
+            p.faceDir = 1;
+            p.walkPhase += dts * 10;
+          }
+          if (st.etaT2 >= 2.6) {
+            etaToast('No signal here... I need to find a spot!', 2.4);
+            setEtaStep('seek');
+          }
+          break;
+        }
+        case 'seek': case 'toUpload': case 'toConnect': {
+          moveEtaPlayer(p, dts);
+          if (p.state === 'walk' && etaZoneAt(p.x, p.y) >= 0) {
+            if (st.etaStep === 'seek') {
+              etaToast('Strong signal! Downloading the ETA app...', 2.2);
+              sfxBeep();
+              st.etaProgress = 0;
+              setEtaStep('downloading');
+            } else if (st.etaStep === 'toUpload') {
+              etaToast('Reception found! Uploading the passports...', 2.2);
+              sfxBeep();
+              st.etaProgress = 0;
+              setEtaStep('uploading');
+            } else {
+              etaToast('Connecting to UKVI to check the status...', 2.2);
+              sfxBeep();
+              st.etaProgress = 0;
+              setEtaStep('connecting');
+            }
+          }
+          break;
+        }
+        case 'downloading': case 'uploading': case 'connecting': {
+          moveEtaPlayer(p, dts);
+          const stable = p.state === 'walk';
+          const inZone = etaZoneAt(p.x, p.y) >= 0;
+          if (!stable && st.etaProgress > 0.02) {
+            st.etaProgress = 0;
+            etaToast('Pushed out of the signal! Back to 0%...', 2.4);
+            playSfx('hurt', 0.7);
+          } else if (stable && !inZone && st.etaProgress > 0.02) {
+            st.etaProgress = 0;
+            etaToast('Signal lost! Back to 0% - find a spot again!', 2.4);
+            playSfx('hurt', 0.7);
+          } else if (stable && inZone) {
+            st.etaProgress += dts / etaStepDur();
+            if (st.etaProgress >= 1) {
+              st.etaProgress = 0;
+              onEtaProgressDone();
+            }
+          }
+          break;
+        }
+        case 'scanwalk': {
+          // scripted: walk to the corner, then scan the 4 passports
+          if (!st.etaAuto) {
+            const band = etaFloorBand();
+            st.etaAuto = { x: W * 0.12, y: band.top + (band.bot - band.top) * 0.35 };
+          }
+          const dx = st.etaAuto.x - p.x, dy = st.etaAuto.y - p.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 6 && p.state === 'walk') {
+            const sp = W * 0.12;
+            p.x += (dx / dist) * sp * dts;
+            p.y += (dy / dist) * sp * dts;
+            p.faceDir = dx >= 0 ? 1 : -1;
+            p.moving = true;
+            p.walkPhase += dts * 10;
+            st.etaScanT = 0;
+          } else {
+            p.moving = false;
+            st.etaScanT += dts;
+            const n = Math.min(4, Math.floor(st.etaScanT / 0.55) + 1);
+            while (st.etaScanN + st.etaFlights.length < n && st.etaScanN + st.etaFlights.length < 4) {
+              launchEtaFlight('scan');
+              sfxClick();
+            }
+            if (st.etaScanN >= 4 && st.etaFlights.length === 0 && st.etaScanT > 2.6) {
+              etaToast('All 4 passports scanned! Now find signal to upload.', 2.6);
+              setEtaStep('toUpload');
+            }
+          }
+          break;
+        }
+        case 'waitwalk': {
+          // scripted: walk back to the corner and wait for the approval
+          if (!st.etaAuto) {
+            const band = etaFloorBand();
+            st.etaAuto = { x: W * 0.12, y: band.top + (band.bot - band.top) * 0.35 };
+          }
+          const dx = st.etaAuto.x - p.x, dy = st.etaAuto.y - p.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 6 && p.state === 'walk') {
+            const sp = W * 0.12;
+            p.x += (dx / dist) * sp * dts;
+            p.y += (dy / dist) * sp * dts;
+            p.faceDir = dx >= 0 ? 1 : -1;
+            p.moving = true;
+            p.walkPhase += dts * 10;
+            st.etaWaitT = 0;
+          } else {
+            p.moving = false;
+            st.etaWaitT += dts;
+            if (st.etaWaitT >= 2.4) {
+              etaToast('Find a reception spot to check the status!', 2.6);
+              setEtaStep('toConnect');
+            }
+          }
+          break;
+        }
+        case 'outro': {
+          updateEtaOutro(dts);
+          break;
+        }
+      }
+    }
+
+    function updateEtaOutro(dts) {
+      st.etaOutroT += dts;
+      const t = st.etaOutroT;
+      // the officer takes the 4 passports again: launches from 1.8s, 0.45s apart
+      if (t >= 1.8) {
+        const n = Math.min(4, Math.floor((t - 1.8) / 0.45) + 1);
+        while (st.etaOutroPass < n) {
+          st.etaOutroPass++;
+          launchEtaFlight('outro_in');
+          sfxClick();
+        }
+      }
+      // he hands them back: from 7.0s, staggered 0.25s apart
+      if (t >= 7.0) {
+        const n = Math.min(4, Math.floor((t - 7.0) / 0.25) + 1);
+        while (st.etaOutroBack < n) {
+          st.etaOutroBack++;
+          launchEtaFlight('outro_out');
+        }
+      }
+      if (t >= 5.0 && !st.etaOutroSaid) { st.etaOutroSaid = true; sfxMission(); }
+      if (t >= 10.2) completeEta();
+    }
+
+    // ---- rendering ----
+
+    function drawEtaRoom(g, st) {
+      const band = etaFloorBand();
+      // wall with a soft gradient + wainscot line
+      const wall = g.createLinearGradient(0, 0, 0, band.top);
+      wall.addColorStop(0, '#e7edf3');
+      wall.addColorStop(1, '#c2ccd6');
+      g.fillStyle = wall;
+      g.fillRect(0, 0, W, band.top);
+      g.fillStyle = 'rgba(90,102,116,0.35)';
+      g.fillRect(0, band.top - 6, W, 6);
+      // high windows with a hint of sky outside
+      const winW = Math.min(W * 0.13, 120), winH = H * 0.13;
+      for (let i = 0; i < 3; i++) {
+        const wx = W * (0.16 + 0.30 * i) - winW / 2;
+        const wy = H * 0.10;
+        const sky = g.createLinearGradient(0, wy, 0, wy + winH);
+        sky.addColorStop(0, '#9cc7ee');
+        sky.addColorStop(1, '#dcebf7');
+        g.fillStyle = sky;
+        if (g.roundRect) { g.beginPath(); g.roundRect(wx, wy, winW, winH, 6); g.fill(); }
+        else g.fillRect(wx, wy, winW, winH);
+        g.strokeStyle = '#8fa3b0';
+        g.lineWidth = 3;
+        if (g.roundRect) { g.beginPath(); g.roundRect(wx, wy, winW, winH, 6); g.stroke(); }
+        else g.strokeRect(wx, wy, winW, winH);
+        g.beginPath(); g.moveTo(wx + winW / 2, wy); g.lineTo(wx + winW / 2, wy + winH); g.stroke();
+      }
+      // "WAITING AREA" sign
+      const sgw = Math.min(W * 0.36, 280), sgh = Math.max(24, H * 0.055);
+      g.fillStyle = '#1f3a5f';
+      if (g.roundRect) { g.beginPath(); g.roundRect((W - sgw) / 2, H * 0.27, sgw, sgh, 6); g.fill(); }
+      else g.fillRect((W - sgw) / 2, H * 0.27, sgw, sgh);
+      g.strokeStyle = '#ffd166';
+      g.lineWidth = 2;
+      if (g.roundRect) { g.beginPath(); g.roundRect((W - sgw) / 2, H * 0.27, sgw, sgh, 6); g.stroke(); }
+      else g.strokeRect((W - sgw) / 2, H * 0.27, sgw, sgh);
+      g.fillStyle = '#ffffff';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.font = 'bold ' + Math.round(sgh * 0.44) + 'px sans-serif';
+      g.fillText('WAITING AREA', W / 2, H * 0.27 + sgh / 2 + 1);
+      // floor with a gradient + tile seams
+      const floor = g.createLinearGradient(0, band.top, 0, H);
+      floor.addColorStop(0, '#98a5b2');
+      floor.addColorStop(1, '#7c8996');
+      g.fillStyle = floor;
+      g.fillRect(0, band.top, W, H - band.top);
+      g.strokeStyle = 'rgba(60,70,84,0.30)';
+      g.lineWidth = 1.5;
+      for (let i = 1; i < 6; i++) {
+        const ty = band.top + (H - band.top) * (i / 6);
+        g.beginPath(); g.moveTo(0, ty); g.lineTo(W, ty); g.stroke();
+      }
+      // benches along the wall + a potted plant in the corner
+      const benchY = band.top + (band.bot - band.top) * 0.10;
+      for (const bx of [W * 0.10, W * 0.90]) {
+        g.fillStyle = 'rgba(52,62,76,0.8)';
+        g.fillRect(bx - 44, benchY - 24, 88, 7);
+        g.fillRect(bx - 44, benchY - 48, 88, 6);
+        g.fillRect(bx - 40, benchY - 17, 6, 17);
+        g.fillRect(bx + 34, benchY - 17, 6, 17);
+      }
+      const px = W * 0.045, py = band.top + (band.bot - band.top) * 0.55;
+      g.fillStyle = '#8d5524';
+      g.fillRect(px - 10, py - 16, 20, 16);
+      g.fillStyle = winterOn() ? '#4e6b52' : '#2e7d32';
+      g.beginPath(); g.ellipse(px, py - 30, 16, 18, 0, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.ellipse(px - 10, py - 22, 10, 9, 0, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.ellipse(px + 10, py - 22, 10, 9, 0, 0, Math.PI * 2); g.fill();
+    }
+
+    function drawEtaZones(g, st) {
+      const t = st.clockMs * 0.001;
+      for (const z of st.etaZones) {
+        // soft floor glow
+        const grad = g.createRadialGradient(z.x, z.y, 4, z.x, z.y, z.rx);
+        grad.addColorStop(0, 'rgba(46,204,113,0.30)');
+        grad.addColorStop(1, 'rgba(46,204,113,0)');
+        g.fillStyle = grad;
+        g.beginPath(); g.ellipse(z.x, z.y, z.rx, z.ry, 0, 0, Math.PI * 2); g.fill();
+        // three expanding, fading rings (blinking pulse)
+        for (let k = 0; k < 3; k++) {
+          const kk = ((t / 1.6) + k / 3) % 1;
+          const rr = z.rx * (0.30 + 0.70 * kk);
+          const alpha = 0.55 * (1 - kk);
+          g.strokeStyle = 'rgba(46,204,113,' + alpha.toFixed(3) + ')';
+          g.lineWidth = 3;
+          g.beginPath(); g.ellipse(z.x, z.y, rr, rr * 0.5, 0, 0, Math.PI * 2); g.stroke();
+        }
+        // 4G badge floating above the spot
+        const bw = 34, bh = 18;
+        const bxx = z.x - bw / 2, byy = z.y - z.ry - 26 + Math.sin(t * 2.2) * 3;
+        g.fillStyle = 'rgba(31,58,95,0.9)';
+        if (g.roundRect) { g.beginPath(); g.roundRect(bxx, byy, bw, bh, 5); g.fill(); }
+        else g.fillRect(bxx, byy, bw, bh);
+        g.strokeStyle = '#2ecc71';
+        g.lineWidth = 1.5;
+        if (g.roundRect) { g.beginPath(); g.roundRect(bxx, byy, bw, bh, 5); g.stroke(); }
+        else g.strokeRect(bxx, byy, bw, bh);
+        g.fillStyle = '#2ecc71';
+        g.font = 'bold 11px sans-serif';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillText('4G', z.x, byy + bh / 2 + 1);
+      }
+    }
+
+    function drawEtaPerson(g, e, st) {
+      const skin = getCharacterSkin();
+      // ground shadow
+      g.fillStyle = 'rgba(0,0,0,0.22)';
+      g.beginPath(); g.ellipse(e.x, e.y + 2, e.w * 0.55, e.w * 0.2, 0, 0, Math.PI * 2); g.fill();
+      g.save();
+      if (e.state === 'falling' || e.state === 'lying' || e.state === 'getup') {
+        // rotate around the feet toward lying, away from the pusher
+        let ang = 0;
+        const dir = e.faceDir || 1;
+        if (e.state === 'falling') ang = Math.min(1, e.stateT / 0.35) * (Math.PI / 2) * dir;
+        else if (e.state === 'lying') ang = (Math.PI / 2) * dir;
+        else ang = (1 - Math.min(1, e.stateT / 0.5)) * (Math.PI / 2) * dir;
+        g.translate(e.x, e.y);
+        g.rotate(ang);
+        g.translate(-e.x, -e.y);
+      }
+      skin.drawCharacter(g, {
+        x: e.x - e.w / 2, y: e.y - e.h, w: e.w, h: e.h,
+        palette: e.pal, facing: e.faceDir || 1,
+        walkPhase: e.walkPhase, moving: e.moving, time: st.clockMs,
+        build: e.female ? 'female' : undefined, hairLen: e.hairLen
+      });
+      g.restore();
+    }
+
+    function drawEtaPhoneHud(g, st) {
+      const p = st.etaPlayer;
+      const px = 16, py = 14;
+      const pw = Math.max(40, W * 0.055), ph = pw * 1.7;
+      // phone body + screen
+      g.fillStyle = '#22303f';
+      if (g.roundRect) { g.beginPath(); g.roundRect(px, py, pw, ph, 7); g.fill(); }
+      else g.fillRect(px, py, pw, ph);
+      g.fillStyle = '#0e1621';
+      if (g.roundRect) { g.beginPath(); g.roundRect(px + 4, py + 4, pw - 8, ph - 8, 4); g.fill(); }
+      else g.fillRect(px + 4, py + 4, pw - 8, ph - 8);
+      // signal bars (ascending)
+      const bars = etaSignalBars(p.x, p.y);
+      const barCol = bars === 4 ? '#2ecc71' : (bars > 0 ? '#f1c40f' : 'rgba(255,255,255,0.16)');
+      for (let i = 0; i < 4; i++) {
+        g.fillStyle = i < bars ? barCol : 'rgba(255,255,255,0.14)';
+        const bh = 6 + i * 4;
+        g.fillRect(px + 7 + i * 7, py + ph - 10 - bh, 5, bh);
+      }
+      // app icon glows on the screen once the app is downloaded
+      if (st.etaStep !== 'enter' && st.etaStep !== 'seek' && st.etaStep !== 'downloading') {
+        g.fillStyle = '#2ecc71';
+        if (g.roundRect) { g.beginPath(); g.roundRect(px + pw / 2 - 8, py + 10, 16, 16, 4); g.fill(); }
+        else g.fillRect(px + pw / 2 - 8, py + 10, 16, 16);
+      }
+      // label under the phone
+      const label = bars === 4 ? '4G' : (bars > 0 ? 'weak signal' : 'no signal');
+      g.fillStyle = 'rgba(20,26,40,0.75)';
+      const lw = Math.max(64, pw + 24);
+      if (g.roundRect) { g.beginPath(); g.roundRect(px - 4, py + ph + 6, lw, 20, 6); g.fill(); }
+      else g.fillRect(px - 4, py + ph + 6, lw, 20);
+      g.fillStyle = bars === 4 ? '#2ecc71' : (bars > 0 ? '#f1c40f' : '#e74c3c');
+      g.font = 'bold 12px sans-serif';
+      g.textAlign = 'left';
+      g.textBaseline = 'middle';
+      g.fillText(label, px + 4, py + ph + 16);
+    }
+
+    function drawEtaProgress(g, st) {
+      const bw = Math.min(W * 0.42, 330), bh = 20;
+      const bx = (W - bw) / 2, by = 18;
+      g.fillStyle = 'rgba(20,26,40,0.78)';
+      if (g.roundRect) { g.beginPath(); g.roundRect(bx - 8, by - 6, bw + 16, bh + 30, 9); g.fill(); }
+      else g.fillRect(bx - 8, by - 6, bw + 16, bh + 30);
+      g.fillStyle = 'rgba(255,255,255,0.14)';
+      if (g.roundRect) { g.beginPath(); g.roundRect(bx, by, bw, bh, 6); g.fill(); }
+      else g.fillRect(bx, by, bw, bh);
+      const pct = Math.max(0, Math.min(1, st.etaProgress));
+      if (pct > 0) {
+        g.fillStyle = '#2ecc71';
+        if (g.roundRect) { g.beginPath(); g.roundRect(bx, by, bw * pct, bh, 6); g.fill(); }
+        else g.fillRect(bx, by, bw * pct, bh);
+      }
+      g.fillStyle = '#ffeaa7';
+      g.font = 'bold 13px sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(etaStepLabel() + '... ' + Math.round(pct * 100) + '%', W / 2, by + bh + 12);
+    }
+
+    function drawEtaPushButton(g, st) {
+      const pushable = st.etaStep === 'seek' || st.etaStep === 'toUpload' ||
+        st.etaStep === 'toConnect' || st.etaStep === 'downloading' ||
+        st.etaStep === 'uploading' || st.etaStep === 'connecting';
+      if (!pushable || st.etaPopup) { st._etaPushRect = null; return; }
+      const cx = W - 52, cy = H - 108, r = 26;
+      st._etaPushRect = { x: cx - r - 8, y: cy - r - 8, w: (r + 8) * 2, h: (r + 8) * 2 + 22 };
+      const pct = Math.max(0, Math.min(1, 1 - st.etaPushCd / ETA_PUSH_CD));
+      const ready = pct >= 1;
+      g.save();
+      // pulse glow while ready, bright flash the moment it recharges
+      if (st.etaPushFlash > 0 || (ready && Math.sin(st.clockMs * 0.006) > 0)) {
+        g.beginPath(); g.arc(cx, cy, r + 6, 0, Math.PI * 2);
+        g.fillStyle = 'rgba(76,209,54,' + (0.22 + 0.14 * Math.sin(st.clockMs * 0.006)).toFixed(2) + ')';
+        g.fill();
+      }
+      g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2);
+      g.fillStyle = 'rgba(20,26,40,0.55)';
+      g.fill();
+      // charge ring
+      g.lineWidth = 5;
+      g.strokeStyle = 'rgba(255,255,255,0.14)';
+      g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.stroke();
+      if (ready) {
+        g.strokeStyle = '#4cd137';
+        g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.stroke();
+      } else if (pct > 0) {
+        g.strokeStyle = '#ff9f43';
+        g.beginPath();
+        g.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
+        g.stroke();
+      }
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillStyle = ready ? '#ffffff' : 'rgba(255,255,255,0.55)';
+      g.font = 'bold ' + Math.round(r * 0.8) + 'px sans-serif';
+      g.fillText('P', cx, cy + 1);
+      g.textBaseline = 'alphabetic';
+      g.font = 'bold ' + Math.max(10, Math.round(H * 0.018)) + 'px sans-serif';
+      g.fillStyle = '#dfe6e9';
+      g.fillText(isMobile ? 'TAP' : 'SPACE', cx, cy + r + 14);
+      g.restore();
+    }
+
+    function drawEtaLetterbox(g, st) {
+      if (st.etaCine <= 0.01) return;
+      const bh = H * 0.085 * st.etaCine;
+      g.fillStyle = '#000000';
+      g.fillRect(0, 0, W, bh);
+      g.fillRect(0, H - bh, W, bh);
+    }
+
+    function drawEtaPopup(g, st) {
+      const pu = st.etaPopup;
+      if (!pu) return;
+      const a = Math.min(1, pu.t / 0.25);
+      g.fillStyle = 'rgba(10,14,22,' + (0.55 * a).toFixed(3) + ')';
+      g.fillRect(0, 0, W, H);
+      const pw = Math.min(W * 0.7, 460), ph = Math.min(H * 0.30, 170);
+      const px = (W - pw) / 2, py = (H - ph) / 2;
+      const grow = 0.9 + 0.1 * Math.min(1, pu.t / 0.3);
+      g.save();
+      g.translate(W / 2, H / 2);
+      g.scale(grow, grow);
+      g.translate(-W / 2, -H / 2);
+      g.globalAlpha = a;
+      g.fillStyle = '#f4f8fb';
+      if (g.roundRect) { g.beginPath(); g.roundRect(px, py, pw, ph, 14); g.fill(); }
+      else g.fillRect(px, py, pw, ph);
+      g.strokeStyle = '#2ecc71';
+      g.lineWidth = 3;
+      if (g.roundRect) { g.beginPath(); g.roundRect(px, py, pw, ph, 14); g.stroke(); }
+      else g.strokeRect(px, py, pw, ph);
+      g.fillStyle = '#1e8449';
+      g.font = 'bold ' + Math.round(Math.min(30, H * 0.05)) + 'px sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(pu.title, W / 2, py + ph * 0.34);
+      g.fillStyle = 'rgba(44,62,80,0.85)';
+      g.font = Math.round(Math.min(17, H * 0.030)) + 'px sans-serif';
+      g.fillText(pu.sub, W / 2, py + ph * 0.60);
+      g.fillStyle = 'rgba(44,62,80,0.55)';
+      g.font = Math.round(Math.min(13, H * 0.022)) + 'px sans-serif';
+      g.fillText('(tap or press Space)', W / 2, py + ph * 0.82);
+      g.restore();
+    }
+
+    function drawEtaMsg(g, st) {
+      if (st.etaMsgT <= 0 || !st.etaMsg) return;
+      const a = Math.min(1, st.etaMsgT / 0.4);
+      g.save();
+      g.globalAlpha = a;
+      g.font = 'bold ' + Math.round(Math.min(16, H * 0.028)) + 'px sans-serif';
+      const tw = g.measureText ? g.measureText(st.etaMsg).width : st.etaMsg.length * 8;
+      const hw = Math.min(tw + 30, W - 24);
+      g.fillStyle = 'rgba(20,26,40,0.8)';
+      if (g.roundRect) { g.beginPath(); g.roundRect((W - hw) / 2, H * 0.40, hw, 34, 10); g.fill(); }
+      else g.fillRect((W - hw) / 2, H * 0.40, hw, 34);
+      g.fillStyle = '#ffeaa7';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(st.etaMsg, W / 2, H * 0.40 + 17);
+      g.restore();
+    }
+
+    function renderEtaGame(g, st) {
+      const band = etaFloorBand();
+      const sc = Math.max(0.85, Math.min(1.25, H / 600));
+      if (st.etaStep === 'outro') {
+        renderEtaOutro(g, st);
+        return;
+      }
+      drawEtaRoom(g, st);
+      drawEtaZones(g, st);
+      // passport stack at the corner (the family's documents waiting to be scanned)
+      if (st.etaStep === 'scanwalk' || st.etaStep === 'waitwalk') {
+        const sx = W * 0.12 + 30, sy = band.bot - 16;
+        const left = 4 - st.etaScanN - st.etaFlights.length;
+        for (let i = 0; i < Math.max(0, left); i++) {
+          drawPassport(g, sx, sy - i * 5, -0.15 + i * 0.05, 0.9);
+        }
+      }
+      // entities sorted by feet y so nearer ones overlap farther ones
+      const ents = st.etaNpcs.concat([st.etaPlayer]);
+      ents.sort(function (a, b) { return a.y - b.y; });
+      for (const e of ents) drawEtaPerson(g, e, st);
+      // passports in flight + the scanner beam during the scan step
+      for (const f of st.etaFlights) {
+        const pos = borderFlightPos(f.p0, f.p1, Math.min(1, f.t / f.dur));
+        if (f.kind === 'scan' && st.etaScanFlash > 0) {
+          const pw = Math.max(40, W * 0.055), ph = pw * 1.7;
+          g.strokeStyle = 'rgba(46,204,113,' + (st.etaScanFlash * 2).toFixed(3) + ')';
+          g.lineWidth = 2;
+          g.beginPath(); g.moveTo(16 + pw / 2, 14 + ph / 2); g.lineTo(pos.x, pos.y); g.stroke();
+        }
+        drawPassport(g, pos.x, pos.y, f.t * 6, 0.9);
+      }
+      drawEtaPhoneHud(g, st);
+      const progStep = st.etaStep === 'downloading' || st.etaStep === 'uploading' || st.etaStep === 'connecting';
+      if (progStep) drawEtaProgress(g, st);
+      // expanding shove ring right after Adriano's push
+      if (st.etaPushFx > 0) {
+        const k = 1 - st.etaPushFx / 0.35;
+        g.strokeStyle = 'rgba(255,255,255,' + Math.min(0.8, st.etaPushFx * 2).toFixed(3) + ')';
+        g.lineWidth = 3;
+        g.beginPath();
+        g.arc(st.etaPlayer.x, st.etaPlayer.y - st.etaPlayer.h * 0.5,
+          (st.etaPlayer.w * 0.5 + 18) * (0.5 + k * 0.9), 0, Math.PI * 2);
+        g.stroke();
+      }
+      // Adriano's speech bubbles during the scripted beats
+      const p = st.etaPlayer;
+      if (st.etaStep === 'enter' && st.etaT2 < 2.4) {
+        drawSpeechBubble(g, p.x, p.y - p.h - 6, 'No signal! I must find a spot!', sc, '#ffffff', 1, 'down');
+      } else if (st.etaStep === 'scanwalk' && !p.moving) {
+        drawSpeechBubble(g, p.x, p.y - p.h - 6, 'Scanning the passports...', sc, '#ffffff', 1, 'down');
+      } else if (st.etaStep === 'waitwalk' && !p.moving) {
+        drawSpeechBubble(g, p.x, p.y - p.h - 6, 'Waiting for approval... need signal!', sc, '#ffffff', 1, 'down');
+      }
+      // bottom rotating hint (same style as the driving hints; hidden while
+      // the letterbox bars would cover it)
+      if (st.hintText && st.etaCine < 0.25) {
+        g.textAlign = 'center';
+        g.font = Math.round(H * 0.026) + 'px sans-serif';
+        const half = (g.measureText ? g.measureText(st.hintText).width : st.hintText.length * 7) / 2;
+        const hw = Math.min(half + 26, W - 20);
+        g.fillStyle = 'rgba(20,26,40,0.72)';
+        if (g.roundRect) { g.beginPath(); g.roundRect((W - hw) / 2, H - 48, hw, 34, 10); g.fill(); }
+        else g.fillRect((W - hw) / 2, H - 48, hw, 34);
+        g.fillStyle = '#ffeaa7';
+        g.fillText(st.hintText, W / 2, H - 26);
+      }
+      drawEtaPushButton(g, st);
+      drawEtaPopup(g, st);
+      drawEtaMsg(g, st);
+      // fade in from the waiting-area screen
+      const fa = 1 - Math.min(1, st.phaseT / 0.6);
+      if (fa > 0) {
+        g.fillStyle = 'rgba(0,0,0,' + fa.toFixed(3) + ')';
+        g.fillRect(0, 0, W, H);
+      }
+      drawEtaLetterbox(g, st);
+    }
+
+    function renderEtaOutro(g, st) {
+      // roadside scene mirroring the border cinematic: sky, grass, road,
+      // UK booth on the right, the Duster at the window, officer re-checks.
+      const winter = winterOn();
+      const t = st.etaOutroT;
+      const groundY = Math.round(H * 0.70);
+      const roadY = Math.round(H * 0.80);
+      const sc = Math.max(0.85, Math.min(1.25, H / 600));
+      const sky = g.createLinearGradient(0, 0, 0, groundY);
+      sky.addColorStop(0, winter ? '#a7bdd2' : '#6db3f2');
+      sky.addColorStop(1, winter ? '#e2eaf1' : '#d9eef7');
+      g.fillStyle = sky;
+      g.fillRect(0, 0, W, groundY);
+      drawClouds(g, st);
+      g.fillStyle = winter ? '#e9eef4' : '#79b34a';
+      g.fillRect(0, groundY, W, H - groundY);
+      g.fillStyle = winter ? '#93a1b0' : '#6f6f6f';
+      g.fillRect(0, roadY, W, H - roadY);
+      const dashOff = ((st.clockMs * 0.06) % 64 + 64) % 64;
+      g.fillStyle = '#f7f9f9';
+      for (let x = -dashOff; x < W; x += 64) g.fillRect(x, roadY + (H - roadY) / 2 - 2, 32, 4);
+      // UK booth + officer (same placement as the border cinematic)
+      const boothX = W * 0.66;
+      drawBorderBooth(g, boothX, roadY, 'BORDER FORCE', true, winter);
+      const officerFeetY = roadY - 2;
+      const ukOffX = W * 0.57;
+      const bob = Math.sin(st.clockMs * 0.003) * 2;
+      const ukO = { uk: true, bob: bob, arm: 0, headDown: false, holdStack: false };
+      if (t >= 1.6 && t < 3.4) ukO.arm = 1;                    // reaching for the passports
+      else if (t >= 3.4 && t < 5.0) { ukO.headDown = true; ukO.holdStack = true; }  // checking
+      else if (t >= 5.0 && t < 7.0) ukO.arm = 0.6;             // handing them back
+      drawBorderOfficer(g, ukOffX, officerFeetY, ukO);
+      // the Duster: drives in, stops at the window, then leaves to the right
+      let carX, carSpin = 0;
+      if (t < 1.6) {
+        const k = Math.min(1, t / 1.6);
+        const e = k * k * (3 - 2 * k);
+        carX = -180 + (W * 0.46 + 180) * e;
+      } else if (t >= 7.6) {
+        const k = Math.min(1, (t - 7.6) / 1.6);
+        carX = W * 0.46 + W * 0.95 * k * k;
+        carSpin = 0.10 * k;
+      } else {
+        carX = W * 0.46;
+      }
+      drawDuster(g, carX, roadY - 24, 1.15, carSpin, st.clockMs * 0.001);
+      // passports in flight (to the officer and back)
+      for (const f of st.etaFlights) {
+        const pos = borderFlightPos(f.p0, f.p1, Math.min(1, f.t / f.dur));
+        drawPassport(g, pos.x, pos.y, f.t * 6, 0.9);
+      }
+      // thinking dots while the officer checks
+      if (t >= 3.4 && t < 5.0) {
+        const dt = t - 3.4;
+        g.fillStyle = 'rgba(255,255,255,0.9)';
+        for (let i = 0; i < 3; i++) {
+          const on = ((dt * 2) | 0) % 3 >= i;
+          if (!on) continue;
+          g.beginPath();
+          g.arc(ukOffX + 18 + i * 9, officerFeetY - 78 * H * 0.0016 - 8, 3, 0, Math.PI * 2);
+          g.fill();
+        }
+      }
+      // green tick + the officer's farewell once the ETA is confirmed
+      if (t >= 5.0) {
+        const tk = Math.min(1, (t - 5.0) / 0.4);
+        const tx = boothX, ty = roadY - H * 0.21 - 26;
+        g.save();
+        g.globalAlpha = tk;
+        g.strokeStyle = '#2ecc71';
+        g.lineWidth = 6;
+        g.lineCap = 'round';
+        g.beginPath();
+        g.moveTo(tx - 14, ty);
+        g.lineTo(tx - 4, ty + 10);
+        g.lineTo(tx + 16, ty - 12);
+        g.stroke();
+        g.restore();
+        if (t < 7.4) {
+          drawSpeechBubble(g, ukOffX, officerFeetY - 92 * H * 0.0016, 'ETA confirmed! Have a good journey!', sc, '#ffffff', 1, 'down');
+        }
+      }
+      // fade to black, then the crossing cinematic takes over
+      if (t >= 9.2) {
+        const fa = Math.min(1, (t - 9.2) / 1.0);
+        g.fillStyle = 'rgba(0,0,0,' + fa.toFixed(3) + ')';
+        g.fillRect(0, 0, W, H);
+      }
+      drawEtaLetterbox(g, st);
+    }
+
+    function updateBorder(dts) {
+      const steps = BORDER_STEPS;
+      const step = steps[st.borderStep];
+      st.borderT += dts;
+      const t = st.borderT;
+      if (step.id === 'fr_pass' || step.id === 'uk_pass') {
+        // one passport launched every 0.7s, up to four
+        const n = Math.min(4, Math.floor(t / 0.7) + 1);
+        while (st.borderPassSent < n) { st.borderPassSent++; sfxClick(); }
+      } else if (step.id === 'fr_return' || step.id === 'uk_return') {
+        // passports handed back, staggered 0.25s apart
+        const n = Math.min(4, Math.floor(t / 0.25) + 1);
+        while (st.borderPassBack < n) { st.borderPassBack++; sfxClick(); }
+      } else if (step.id === 'drive_uk') {
+        // smoothstep world scroll while driving to the UK post
+        const k = Math.min(1, t / step.dur);
+        st.borderScroll = k * k * (3 - 2 * k) * W * 1.5;
+      }
+      if (t >= step.dur) {
+        st.borderStep++;
+        st.borderT = 0;
+        st.borderPassSent = 0;
+        st.borderPassBack = 0;
+        if (st.borderStep >= steps.length) { startEta(); return; }
+        const nid = steps[st.borderStep].id;
+        if (nid === 'fr_ask' || nid === 'uk_ask') sfxBeep();
+        else if (nid === 'uk_check') sfxHurt();
+      }
+    }
+
+    function drawPassport(g, x, y, rot, s) {
+      g.save();
+      g.translate(x, y);
+      g.rotate(rot || 0);
+      g.scale(s, s);
+      g.fillStyle = '#7b241c';
+      if (g.roundRect) { g.beginPath(); g.roundRect(-9, -6, 18, 12, 2); g.fill(); }
+      else g.fillRect(-9, -6, 18, 12);
+      g.fillStyle = '#f0e6d2';
+      g.fillRect(-9, -6, 2.5, 12);                        // cream page edge
+      g.fillStyle = '#d4af37';
+      g.beginPath(); g.arc(2, 0, 2.6, 0, Math.PI * 2); g.fill();  // gold emblem
+      g.restore();
+    }
+
+    // quadratic bezier flight path with the control point above the chord
+    function borderFlightPos(p0, p1, t) {
+      const cx = (p0.x + p1.x) / 2;
+      const cy = Math.min(p0.y, p1.y) - H * 0.10;
+      const u = 1 - t;
+      return {
+        x: u * u * p0.x + 2 * u * t * cx + t * t * p1.x,
+        y: u * u * p0.y + 2 * u * t * cy + t * t * p1.y
+      };
+    }
+
+    function drawBorderBooth(g, x, roadY, label, uk, winter) {
+      const bw = Math.min(W * 0.115, 120), bh = H * 0.21;
+      const topY = roadY - bh;
+      g.save();
+      const wall = g.createLinearGradient(0, topY, 0, roadY);
+      wall.addColorStop(0, '#e8eef2');
+      wall.addColorStop(1, '#c3ced6');
+      g.fillStyle = wall;
+      g.fillRect(x - bw / 2, topY, bw, bh);
+      // roof (+ snow cap in winter)
+      g.fillStyle = '#3b4a5a';
+      g.fillRect(x - bw / 2 - 8, topY - 10, bw + 16, 12);
+      if (winter) {
+        g.fillStyle = '#ffffff';
+        g.fillRect(x - bw / 2 - 8, topY - 13, bw + 16, 5);
+      }
+      // serving window on the car (left) side + counter shelf
+      g.fillStyle = '#26313c';
+      g.fillRect(x - bw / 2 + 8, topY + bh * 0.22, bw * 0.42, bh * 0.30);
+      g.fillStyle = '#8fa3b0';
+      g.fillRect(x - bw / 2 + 4, topY + bh * 0.52, bw * 0.5, 5);
+      // sign board
+      const sgw = bw + 26, sgh = Math.max(20, H * 0.045);
+      const sgy = topY - 12 - sgh - (winter ? 3 : 0);
+      g.fillStyle = '#1f3a5f';
+      if (g.roundRect) { g.beginPath(); g.roundRect(x - sgw / 2, sgy, sgw, sgh, 5); g.fill(); }
+      else g.fillRect(x - sgw / 2, sgy, sgw, sgh);
+      g.strokeStyle = '#ffd166';
+      g.lineWidth = 2;
+      if (g.roundRect) { g.beginPath(); g.roundRect(x - sgw / 2, sgy, sgw, sgh, 5); g.stroke(); }
+      else g.strokeRect(x - sgw / 2, sgy, sgw, sgh);
+      g.fillStyle = '#ffffff';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.font = 'bold ' + Math.round(sgh * 0.44) + 'px sans-serif';
+      g.fillText(label, x, sgy + sgh / 2 + 1);
+      // flag pole on the right side of the booth
+      const px = x + bw / 2 + 14;
+      const poleTop = topY - sgh - 26;
+      g.strokeStyle = '#7f8c9b';
+      g.lineWidth = 3;
+      g.beginPath(); g.moveTo(px, roadY); g.lineTo(px, poleTop); g.stroke();
+      const fw = 26, fh = 16, fy = poleTop;
+      if (uk) {
+        g.fillStyle = '#1f3a8f';
+        g.fillRect(px, fy, fw, fh);
+        g.fillStyle = '#ffffff';
+        g.fillRect(px + fw / 2 - 2.5, fy, 5, fh);
+        g.fillRect(px, fy + fh / 2 - 2.5, fw, 5);
+        g.fillStyle = '#e74c3c';
+        g.fillRect(px + fw / 2 - 1.5, fy, 3, fh);
+        g.fillRect(px, fy + fh / 2 - 1.5, fw, 3);
+      } else {
+        g.fillStyle = '#2c3e8f'; g.fillRect(px, fy, fw / 3, fh);
+        g.fillStyle = '#ffffff'; g.fillRect(px + fw / 3, fy, fw / 3, fh);
+        g.fillStyle = '#e74c3c'; g.fillRect(px + 2 * fw / 3, fy, fw / 3, fh);
+      }
+      g.restore();
+    }
+
+    // Side-view officer facing LEFT; origin at the feet, ~100 design units tall.
+    function drawBorderOfficer(g, x, feetY, o) {
+      const s = H * 0.0016;
+      g.save();
+      g.translate(x, feetY + (o.bob || 0));
+      g.scale(s, s);
+      g.fillStyle = 'rgba(0,0,0,0.25)';
+      g.beginPath(); g.ellipse(0, 2, 20, 5, 0, 0, Math.PI * 2); g.fill();
+      // legs + shoes
+      g.fillStyle = '#22303f';
+      g.fillRect(-11, -32, 8, 32);
+      g.fillRect(3, -32, 8, 32);
+      g.fillStyle = '#111820';
+      g.fillRect(-13, -4, 11, 4);
+      g.fillRect(2, -4, 11, 4);
+      // torso
+      g.fillStyle = '#2c3e50';
+      if (g.roundRect) { g.beginPath(); g.roundRect(-13, -70, 26, 40, 6); g.fill(); }
+      else g.fillRect(-13, -70, 26, 40);
+      if (o.uk) {
+        // hi-vis vest + reflective stripes
+        g.fillStyle = '#f1c40f';
+        g.fillRect(-13, -68, 26, 30);
+        g.fillStyle = '#bdc3c7';
+        g.fillRect(-13, -60, 26, 4);
+        g.fillRect(-13, -50, 26, 4);
+      }
+      // back arm (hangs on the right side)
+      g.fillStyle = o.uk ? '#f1c40f' : '#2c3e50';
+      g.fillRect(9, -66, 7, 26);
+      g.fillStyle = '#eab892';
+      g.beginPath(); g.arc(12.5, -38, 4, 0, Math.PI * 2); g.fill();
+      // front arm reaches left when handing over / checking
+      const arm = o.arm || 0;
+      const hx = -10 - 24 * arm, hy = -58 + 6 * arm;
+      g.strokeStyle = o.uk ? '#f1c40f' : '#2c3e50';
+      g.lineWidth = 7;
+      g.lineCap = 'round';
+      g.beginPath(); g.moveTo(-9, -62); g.lineTo(hx, hy); g.stroke();
+      g.fillStyle = '#eab892';
+      g.beginPath(); g.arc(hx, hy, 4.5, 0, Math.PI * 2); g.fill();
+      // head (tilts down while checking), eyes/nose on the left side
+      g.save();
+      g.translate(0, -78);
+      if (o.headDown) g.rotate(0.16);
+      g.fillStyle = '#eab892';
+      g.beginPath(); g.arc(0, -6, 11, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#2c3e50';
+      g.beginPath(); g.arc(-5, -8, 1.6, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.arc(-9.5, -7.5, 1.6, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#d9a878';
+      g.beginPath(); g.arc(-11, -4.5, 2, 0, Math.PI * 2); g.fill();
+      // caps: FR kepi vs UK peaked cap
+      if (o.uk) {
+        g.fillStyle = '#22303f';
+        g.fillRect(-10, -19, 20, 7);
+        g.fillStyle = '#111820';
+        g.fillRect(-16, -13, 12, 3);
+        g.fillStyle = '#d4af37';
+        g.beginPath(); g.arc(0, -16, 2, 0, Math.PI * 2); g.fill();
+      } else {
+        g.fillStyle = '#1a2a4a';
+        g.fillRect(-10, -19, 20, 8);
+        g.fillStyle = '#111820';
+        g.fillRect(-15, -12.5, 10, 3);
+      }
+      g.restore();
+      // passport stack in the hand while checking
+      if (o.holdStack) drawPassport(g, hx - 2, hy - 3, -0.2, 0.75);
+      g.restore();
+    }
+
+    function renderBorder(g, st) {
+      const winter = winterOn();
+      const groundY = Math.round(H * 0.70);
+      const roadY = Math.round(H * 0.80);
+      const step = BORDER_STEPS[st.borderStep] || { id: 'fade', dur: 1.2 };
+      const id = step.id;
+      const t = st.borderT;
+      const sc = Math.max(0.85, Math.min(1.25, H / 600));   // speech-bubble scale
+
+      // sky + clouds + parallax skyline
+      const sky = g.createLinearGradient(0, 0, 0, groundY);
+      sky.addColorStop(0, winter ? '#a7bdd2' : '#6db3f2');
+      sky.addColorStop(1, winter ? '#e2eaf1' : '#d9eef7');
+      g.fillStyle = sky;
+      g.fillRect(0, 0, W, groundY);
+      drawClouds(g, st);
+      drawSkylineStrip(g, groundY, H * 0.07, winter ? 'rgba(122,138,163,0.5)' : 'rgba(90,105,130,0.5)',
+        st.clockMs * 0.003 + st.borderScroll * 0.3, Math.max(40, W / 16), winter);
+
+      // grass + road with scrolling centre dashes
+      g.fillStyle = winter ? '#e9eef4' : '#79b34a';
+      g.fillRect(0, groundY, W, H - groundY);
+      g.fillStyle = winter ? '#93a1b0' : '#6f6f6f';
+      g.fillRect(0, roadY, W, H - roadY);
+      const dashOff = (((st.clockMs * 0.06 - st.borderScroll) % 64) + 64) % 64;
+      g.fillStyle = '#f7f9f9';
+      for (let x = -dashOff; x < W; x += 64) g.fillRect(x, roadY + (H - roadY) / 2 - 2, 32, 4);
+
+      // roadside scenery (world coords shifted by the scroll)
+      const scroll = st.borderScroll;
+      const treeAt = function (wx, sz) {
+        const sx = wx - scroll;
+        if (sx < -90 || sx > W + 90) return;
+        const baseY = groundY + (roadY - groundY) * 0.4;
+        g.fillStyle = '#6d4c2f';
+        g.fillRect(sx - 4 * sz, baseY - 34 * sz, 8 * sz, 34 * sz);
+        g.fillStyle = winter ? '#5d7d63' : '#3e8e41';
+        g.beginPath(); g.ellipse(sx, baseY - 44 * sz, 26 * sz, 20 * sz, 0, 0, Math.PI * 2); g.fill();
+        g.beginPath(); g.ellipse(sx - 16 * sz, baseY - 34 * sz, 16 * sz, 13 * sz, 0, 0, Math.PI * 2); g.fill();
+        g.beginPath(); g.ellipse(sx + 16 * sz, baseY - 34 * sz, 16 * sz, 13 * sz, 0, 0, Math.PI * 2); g.fill();
+        if (winter) {
+          g.fillStyle = 'rgba(255,255,255,0.85)';
+          g.beginPath(); g.ellipse(sx, baseY - 52 * sz, 18 * sz, 8 * sz, 0, 0, Math.PI * 2); g.fill();
+        }
+      };
+      treeAt(-0.42 * W, 1.0);
+      treeAt(1.78 * W, 1.25);
+      // lamp post
+      const lx = 0.40 * W - scroll;
+      if (lx > -40 && lx < W + 40) {
+        const ltop = groundY - H * 0.10;
+        g.strokeStyle = '#5d6d7e';
+        g.lineWidth = 4;
+        g.beginPath(); g.moveTo(lx, groundY + (roadY - groundY) * 0.35); g.lineTo(lx, ltop); g.stroke();
+        g.beginPath(); g.moveTo(lx, ltop); g.quadraticCurveTo(lx + 18, ltop, lx + 22, ltop + H * 0.015); g.stroke();
+        g.fillStyle = '#f7dc6f';
+        g.beginPath(); g.ellipse(lx + 23, ltop + H * 0.022, 7, 5, 0, 0, Math.PI * 2); g.fill();
+      }
+      // "Dover" signpost ahead of the UK post
+      const dgx = 1.30 * W - scroll;
+      if (dgx > -120 && dgx < W + 120) {
+        const py = groundY + (roadY - groundY) * 0.3;
+        g.strokeStyle = '#7f8c9b';
+        g.lineWidth = 4;
+        g.beginPath(); g.moveTo(dgx, py); g.lineTo(dgx, py - H * 0.11); g.stroke();
+        const sw = Math.min(90, W * 0.12), sh = H * 0.05;
+        g.fillStyle = '#1e8449';
+        if (g.roundRect) { g.beginPath(); g.roundRect(dgx - sw / 2, py - H * 0.11 - sh, sw, sh, 5); g.fill(); }
+        else g.fillRect(dgx - sw / 2, py - H * 0.11 - sh, sw, sh);
+        g.fillStyle = '#ffffff';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.font = 'bold ' + Math.round(sh * 0.5) + 'px sans-serif';
+        g.fillText('Dover', dgx, py - H * 0.11 - sh / 2 + 1);
+      }
+
+      // border posts: FR at world 0.66W, UK at world 2.16W, so the UK post
+      // lands at screen 0.66W once the drive_uk scroll (1.5W) completes
+      const frX = 0.66 * W - scroll;
+      const ukX = 2.16 * W - scroll;
+      if (frX > -220 && frX < W + 220) drawBorderBooth(g, frX, roadY, 'FRONTIÈRE', false, winter);
+      if (ukX > -220 && ukX < W + 220) drawBorderBooth(g, ukX, roadY, 'BORDER FORCE', true, winter);
+
+      const officerFeetY = roadY - 2;
+      const os = H * 0.0016;
+      const frOffX = 0.57 * W - scroll;   // world 0.66W - 0.09W
+      const ukOffX = 2.07 * W - scroll;   // world 2.16W - 0.09W
+      const bob = Math.sin(st.clockMs * 0.003) * 2;
+      // officer hand position when the arm is fully extended left
+      const handXY = function (ox) { return { x: ox - 34 * os, y: officerFeetY - 52 * os }; };
+
+      // officer poses per step
+      if (frX > -220 && frX < W + 220) {
+        const frO = { uk: false, bob: bob, arm: 0, headDown: false, holdStack: false };
+        if (id === 'fr_ask') frO.arm = 0.3;
+        else if (id === 'fr_pass') frO.arm = 1;
+        else if (id === 'fr_check') { frO.headDown = true; frO.holdStack = true; }
+        else if (id === 'fr_return') frO.arm = 0.6;
+        drawBorderOfficer(g, frOffX, officerFeetY, frO);
+      }
+      if (ukX > -220 && ukX < W + 220) {
+        const ukO = { uk: true, bob: bob, arm: 0, headDown: false, holdStack: false };
+        if (id === 'uk_ask') ukO.arm = 0.3;
+        else if (id === 'uk_pass') ukO.arm = 1;
+        else if (id === 'uk_check') { ukO.headDown = true; ukO.holdStack = true; }
+        else if (id === 'uk_info') ukO.arm = 0.4;
+        else if (id === 'uk_wait') ukO.arm = 0.25;
+        else if (id === 'uk_return') ukO.arm = 0.6;
+        drawBorderOfficer(g, ukOffX, officerFeetY, ukO);
+      }
+
+      // the Duster: drives in, stops at each post, then turns right and leaves
+      let carX, carSpin = 0;
+      if (id === 'approach') {
+        const k = Math.min(1, t / 1.5);
+        const e = k * k * (3 - 2 * k);
+        carX = -180 + (W * 0.46 + 180) * e;
+      } else if (id === 'exit') {
+        const k = Math.min(1, t / step.dur);
+        carX = W * 0.46 + W * 0.95 * k * k;
+        carSpin = 0.10 * k;
+      } else if (id === 'fade') {
+        carX = W * 1.5;
+      } else {
+        carX = W * 0.46;
+      }
+      drawDuster(g, carX, roadY - 24, 1.15, carSpin, st.clockMs * 0.001);
+
+      // family heads visible through the cabin window
+      if (id !== 'exit' && id !== 'fade') {
+        const heads = [
+          { dx: -26, hair: CHARACTERS[0].hair, skin: CHARACTERS[0].skin },
+          { dx: -10, hair: '#2b1d12', skin: '#f5cba7' },
+          { dx: 6, hair: '#2b1d12', skin: '#f5cba7' },
+          { dx: 20, hair: '#6b4226', skin: '#f5cba7' }
+        ];
+        for (const h of heads) {
+          const hxp = carX + h.dx * 1.15;
+          const hyp = roadY - 24 - 30 * 1.15;
+          g.fillStyle = h.hair;
+          g.beginPath(); g.arc(hxp, hyp - 1.5, 6, 0, Math.PI * 2); g.fill();
+          g.fillStyle = h.skin;
+          g.beginPath(); g.arc(hxp, hyp + 1.5, 5, 0, Math.PI * 2); g.fill();
+        }
+      }
+      // ---- passports flying between the car window and the officers ----
+      const winP = { x: carX + 24, y: roadY - 62 };       // launch point: car window
+      if (id === 'fr_pass' || id === 'uk_pass') {
+        const off = handXY(id === 'fr_pass' ? frOffX : ukOffX);
+        let arrived = 0;
+        for (let i = 0; i < 4; i++) {
+          const ti = (t - i * 0.7) / 0.8;
+          if (ti <= 0) continue;
+          if (ti < 1) {
+            const p = borderFlightPos(winP, off, ti);
+            drawPassport(g, p.x, p.y, ti * Math.PI, 1.25);
+          } else arrived++;
+        }
+        // landed passports rest as a stack in the officer's hand
+        if (arrived >= 1) drawPassport(g, off.x - 2, off.y - 3, -0.15, 1.1);
+      } else if (id === 'fr_return' || id === 'uk_return') {
+        const off = handXY(id === 'fr_return' ? frOffX : ukOffX);
+        for (let i = 0; i < 4; i++) {
+          const ti = (t - i * 0.25) / 0.5;
+          if (ti <= 0 || ti >= 1) continue;
+          const p = borderFlightPos(off, winP, ti);
+          drawPassport(g, p.x, p.y, -ti * Math.PI, 1.25);
+        }
+      }
+
+      // ---- speech bubbles ----
+      const bubbleAlpha = function (dur) {
+        return Math.max(0, Math.min(1, t / 0.25, (dur - t) / 0.4));
+      };
+      const headY = officerFeetY - 104 * os;
+      if (id === 'fr_ask' && frX > -220 && frX < W + 220) {
+        drawSpeechBubble(g, frOffX, headY, BORDER_FR_ASK, sc, '#d6eaf8', bubbleAlpha(step.dur));
+      } else if (id === 'fr_return' && frX > -220 && frX < W + 220) {
+        drawSpeechBubble(g, frOffX, headY, BORDER_FR_OK, sc, '#d6eaf8', bubbleAlpha(step.dur));
+      } else if (id === 'uk_ask' && ukX > -220 && ukX < W + 220) {
+        drawSpeechBubble(g, ukOffX, headY, BORDER_UK_ASK, sc, '#fdebd0', bubbleAlpha(step.dur));
+      } else if (id === 'uk_check' && ukX > -220 && ukX < W + 220) {
+        // pulsing red "NO ETA!" alert above the officer, then his line
+        const pulse = 1 + 0.08 * Math.sin(st.clockMs * 0.012);
+        g.save();
+        g.translate(ukOffX, officerFeetY - 132 * os);
+        g.scale(pulse, pulse);
+        g.font = 'bold ' + Math.round(H * 0.030) + 'px sans-serif';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.lineWidth = 4;
+        g.strokeStyle = 'rgba(255,255,255,0.9)';
+        g.strokeText('NO ETA!', 0, 0);
+        g.fillStyle = '#e74c3c';
+        g.fillText('NO ETA!', 0, 0);
+        g.restore();
+        drawSpeechBubble(g, ukOffX, headY - 26 * os, BORDER_UK_NOETA, sc, '#fdebd0', bubbleAlpha(step.dur));
+      } else if (id === 'uk_adi') {
+        drawSpeechBubble(g, carX + 30, roadY - 92, BORDER_ADI_ETA, sc, '#ffe9a8', bubbleAlpha(step.dur));
+      } else if (id === 'uk_info' && ukX > -220 && ukX < W + 220) {
+        drawSpeechBubble(g, ukOffX, headY, BORDER_UK_INFO, sc, '#fdebd0', bubbleAlpha(step.dur));
+      } else if (id === 'uk_wait' && ukX > -220 && ukX < W + 220) {
+        // two sequential instructions: waiting area / download, then pay
+        const half = step.dur / 2;
+        if (t < half) {
+          drawSpeechBubble(g, ukOffX, headY, BORDER_UK_WAIT1, sc, '#fdebd0',
+            Math.max(0, Math.min(1, t / 0.25, (half - t) / 0.3)));
+        } else {
+          const lt = t - half;
+          drawSpeechBubble(g, ukOffX, headY, BORDER_UK_WAIT2, sc, '#fdebd0',
+            Math.max(0, Math.min(1, lt / 0.25, (step.dur - t) / 0.3)));
+        }
+      }
+
+      // green tick over the FR officer while he checks the passports
+      if (id === 'fr_check' && frX > -220 && frX < W + 220) {
+        const pop = Math.min(1, t / 0.3);
+        g.save();
+        g.translate(frOffX, officerFeetY - 128 * os);
+        g.scale(pop, pop);
+        g.strokeStyle = '#2ecc71';
+        g.lineWidth = 7;
+        g.lineCap = 'round';
+        g.lineJoin = 'round';
+        g.beginPath();
+        g.moveTo(-14, 0);
+        g.lineTo(-4, 10);
+        g.lineTo(16, -12);
+        g.stroke();
+        g.restore();
+      }
+
+      // fade to black, then the ETA screen takes over
+      if (id === 'fade') {
+        g.fillStyle = 'rgba(0,0,0,' + Math.min(1, t / step.dur).toFixed(3) + ')';
+        g.fillRect(0, 0, W, H);
+      }
+
+      // winter snow + skip hint
+      if (winter) drawSnowfall(g, st);
+      if (id !== 'fade') {
+        g.save();
+        g.textAlign = 'center';
+        g.font = Math.round(H * 0.024) + 'px sans-serif';
+        g.fillStyle = 'rgba(255,255,255,0.85)';
+        g.fillText(isMobile ? 'tap to skip' : 'press Space to skip', W / 2, H * 0.95);
+        g.restore();
+      }
+    }
+    // ---------------- ETA skeleton mini-game (placeholder screen) ----------
+    // The waiting-area screen shown after the border cinematic. For now it
+    // only carries one button - clicking it completes the "application" and
+    // the journey continues with the ferry/Le Shuttle crossing cinematic.
+    // The real mini-game will replace this placeholder later.
+    function renderEta(g, st) {
+      const t = st.etaT;
+      // waiting-area backdrop: wall + floor
+      const wall = g.createLinearGradient(0, 0, 0, H * 0.72);
+      wall.addColorStop(0, '#dfe6ee');
+      wall.addColorStop(1, '#b8c4cf');
+      g.fillStyle = wall;
+      g.fillRect(0, 0, W, H);
+      const floorY = H * 0.72;
+      g.fillStyle = '#8a97a5';
+      g.fillRect(0, floorY, W, H - floorY);
+      g.strokeStyle = 'rgba(60,70,84,0.5)';
+      g.lineWidth = 2;
+      g.beginPath(); g.moveTo(0, floorY); g.lineTo(W, floorY); g.stroke();
+      // "WAITING AREA" sign
+      const sgw = Math.min(W * 0.42, 300), sgh = Math.max(26, H * 0.06);
+      g.fillStyle = '#1f3a5f';
+      if (g.roundRect) { g.beginPath(); g.roundRect((W - sgw) / 2, H * 0.10, sgw, sgh, 6); g.fill(); }
+      else g.fillRect((W - sgw) / 2, H * 0.10, sgw, sgh);
+      g.strokeStyle = '#ffd166';
+      g.lineWidth = 2;
+      if (g.roundRect) { g.beginPath(); g.roundRect((W - sgw) / 2, H * 0.10, sgw, sgh, 6); g.stroke(); }
+      else g.strokeRect((W - sgw) / 2, H * 0.10, sgw, sgh);
+      g.fillStyle = '#ffffff';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.font = 'bold ' + Math.round(sgh * 0.46) + 'px sans-serif';
+      g.fillText('WAITING AREA', W / 2, H * 0.10 + sgh / 2 + 1);
+      // bench silhouette on the right
+      const bx = W * 0.84, by = floorY;
+      g.fillStyle = 'rgba(52,62,76,0.75)';
+      g.fillRect(bx - 46, by - 26, 92, 8);
+      g.fillRect(bx - 46, by - 52, 92, 6);
+      g.fillRect(bx - 42, by - 18, 6, 18);
+      g.fillRect(bx + 36, by - 18, 6, 18);
+      // title + subtitle
+      g.fillStyle = '#2c3e50';
+      g.font = 'bold ' + Math.round(H * 0.05) + 'px sans-serif';
+      g.fillText('UK ETA application', W / 2, H * 0.26);
+      g.font = Math.round(H * 0.026) + 'px sans-serif';
+      g.fillStyle = 'rgba(44,62,80,0.8)';
+      g.fillText('Electronic Travel Authorisation - required since 2 April 2025', W / 2, H * 0.315);
+      // pulsing "Apply for ETA" button
+      const pulse = 1 + 0.03 * Math.sin(st.clockMs * 0.006);
+      const bw = Math.min(W * 0.44, 260) * pulse, bh = Math.max(44, H * 0.09) * pulse;
+      const bxx = W / 2 - bw / 2, byy = H * 0.48;
+      // hover detection (pointer position is tracked in all phases)
+      const hover = st._mouseIn && st._mx >= bxx && st._mx <= bxx + bw && st._my >= byy && st._my <= byy + bh;
+      if (hover && !st._etaHover) sfxClick();
+      st._etaHover = hover;
+      st._etaPanel = { x: bxx, y: byy, w: bw, h: bh };
+      if (hover) {
+        g.save();
+        g.shadowColor = 'rgba(255,209,102,0.8)';
+        g.shadowBlur = 18;
+      }
+      g.fillStyle = hover ? '#27ae60' : '#2ecc71';
+      if (g.roundRect) { g.beginPath(); g.roundRect(bxx, byy, bw, bh, bh / 2.6); g.fill(); }
+      else g.fillRect(bxx, byy, bw, bh);
+      g.strokeStyle = hover ? '#ffd166' : 'rgba(255,255,255,0.7)';
+      g.lineWidth = hover ? 3 : 2;
+      if (g.roundRect) { g.beginPath(); g.roundRect(bxx, byy, bw, bh, bh / 2.6); g.stroke(); }
+      else g.strokeRect(bxx, byy, bw, bh);
+      if (hover) g.restore();
+      g.fillStyle = '#ffffff';
+      g.font = 'bold ' + Math.round(bh * 0.34) + 'px sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText('Apply for ETA', W / 2, byy + bh / 2 + 1);
+      // caption: the crossing that follows once the ETA is approved
+      const next = st.ideaRoute === 'dunkirk' ? 'Ferry - Dunkirk to Dover'
+        : (st.choice === 'train' ? 'Le Shuttle - Calais to Folkestone' : 'Ferry - Calais to Dover');
+      g.font = Math.round(H * 0.024) + 'px sans-serif';
+      g.fillStyle = 'rgba(44,62,80,0.75)';
+      g.fillText('Once approved, the journey continues: ' + next, W / 2, H * 0.66);
+      // fade in from the border scene's fade-out
+      const fa = 1 - Math.min(1, t / 0.6);
+      if (fa > 0) {
+        g.fillStyle = 'rgba(0,0,0,' + fa.toFixed(3) + ')';
+        g.fillRect(0, 0, W, H);
+      }
+    }
     function renderCinematic(g, st) {
       if (st.choice === 'train') {
         g.fillStyle = '#241d18';
@@ -2510,6 +4253,9 @@
       if (!g || st.phase === 'done') return;
       g.clearRect(0, 0, W, H);
       if (st.phase === 'intro') { renderIntro(g, st); return; }
+      if (st.phase === 'border') { renderBorder(g, st); return; }
+      if (st.phase === 'eta') { renderEta(g, st); return; }
+      if (st.phase === 'etagame') { renderEtaGame(g, st); return; }
       if (st.phase === 'idea') { renderIdeaScene(g, st); return; }
       if (st.phase === 'cinematic') { renderCinematic(g, st); return; }
       if (st.phase === 'finish') { renderFinish(g, st); return; }
@@ -2548,7 +4294,8 @@
       bonusIdx: bonusIdx,
       update: update,
       render: render,
-      destroy: destroy
+      destroy: destroy,
+      _debugState: function () { return st; }  // test hook: read-only view of engine state
     };
   }
 
