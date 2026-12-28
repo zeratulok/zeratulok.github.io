@@ -68,8 +68,9 @@ Never use `git reset --hard` — rebase is the established, non-destructive path
     diff -r --exclude=.git /home/zeratulok/csiga_project_qwen4_codex \
       /home/zeratulok/zeratulok.github.io/csiga_project_qwen4_codex && echo FOLDERS_IDENTICAL
 
-## Last known good deploy (2026-12-27)
+## Last known good deploy (2026-12-28)
 
-- Project HEAD: `a1881c3` (clean tree)
-- Site deploy commit: `a9b0470` ("Update csiga_project_qwen4_codex to a1881c3: ..."), pushed on top of remote `8f0af20`
-- Pages build: `built @ a9b0470...`, site verified 200
+- Project HEAD: `374dd48` (clean tree) - ETA mini-game enhancements: desperate NPC shoves (NPCs always win when Adriano camps a signal zone), Adriano shove attack on Space / charge-ring PUSH button (3s recharge), characters 1.5x larger, passport-scan corner moved to the left next to the phone HUD, cinematic letterbox bars; 52-check harness passes
+- Site deploy commit: `b44ce25` ("Update csiga_project_qwen4_codex to 374dd48: ..."), pushed on top of `a9b0470`
+- Pages build: `built @ b44ce25...`, site verified HTTP 200
+- A doc-only refresh of this section (DEPLOY.md update) follows immediately after `b44ce25`; that doc deploy is the new parity baseline
