@@ -6079,6 +6079,12 @@ function completeMission(charIdx, state) {
 function completeBonusMission(charIdx, bonusIdx, state) {
   state.missionDone = true;
   if (bonusDone[charIdx]) bonusDone[charIdx][bonusIdx] = true;
+  // Free the character's bonus slot: hand back a fresh MAIN-mission instance
+  // and clear activeBonus, so a still-open main mission is playable again
+  // instead of the completed bonus instance (missionDone=true) silently
+  // blocking goal detection and the boss trigger on re-entry.
+  activeBonus[charIdx] = -1;
+  charGameStates[charIdx] = createCharGameState(charIdx);
   sfxMission();
   saveProgress();
   const def = BONUS_MISSIONS[charIdx][bonusIdx];
@@ -6668,6 +6674,11 @@ function finishMiniGame(charIdx, bonusIdx) {
   activeBonusEngine = null;
   if (mg && typeof mg.destroy === 'function') { try { mg.destroy(); } catch (e) {} }
   if (bonusDone[charIdx]) bonusDone[charIdx][bonusIdx] = true;
+  // Engine missions never touch the side-scrolling slot, but the routing flag
+  // must be freed: leaving activeBonus >= 0 would mis-route the character's
+  // later MAIN-mission completion into completeBonusMission (completeMission
+  // checks activeBonus first), so the main mission would never complete.
+  activeBonus[charIdx] = -1;
   sfxMission();
   saveProgress();
   const def = BONUS_MISSIONS[charIdx][bonusIdx];
