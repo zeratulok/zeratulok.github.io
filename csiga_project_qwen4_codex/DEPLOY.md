@@ -70,6 +70,6 @@ Never use `git reset --hard` — rebase is the established, non-destructive path
 
 ## Last known good deploy (2026-12-29)
 
-- Project HEAD: `94e8c06` (clean tree) - 'dunkirk' test cheat jumps to the Dunkirk reroute checkpoint (checkpoint 5 + ideaRoute=dunkirk, straight into border + ferry); carried: ETA outro frozen road dashes (a52060f), border static road markings + ETA difficulty scaling (fca5539), Wimbledon/border visual polish (c4bbf31)
-- Site deploy commit: `1ced7ad` ("Update csiga_project_qwen4_codex to 94e8c06: ..."), pushed on top of `f44391a`; build `built @ 1ced7ad`, live bonus_mission_wimbledon.js verified to contain the dunkirk cheat, site HTTP 200
-- A doc-only refresh of this section (DEPLOY.md update) follows immediately after `1ced7ad`; that doc deploy is the new parity baseline
+- Project HEAD: `83be5e6` (clean tree) - bonus mission completion no longer blocks the main mission: completeBonusMission clears activeBonus and hands the slot a fresh main-mission instance; finishMiniGame clears activeBonus for engine missions; carried: dunkirk test cheat (94e8c06), ETA outro frozen road dashes (a52060f)
+- Site deploy commit: `fbf2d2f` ("Update csiga_project_qwen4_codex to 83be5e6: ..."), pushed on top of `c879c37`; build `built @ fbf2d2f`, live game.js verified to contain the completeBonusMission fix, site HTTP 200
+- A doc-only refresh of this section (DEPLOY.md update) follows immediately after `fbf2d2f`; that doc deploy is the new parity baseline
