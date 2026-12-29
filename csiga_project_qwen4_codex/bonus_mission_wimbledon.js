@@ -1563,6 +1563,16 @@
         startBorder();
         return;
       }
+      // Dunkirk is not a CITIES entry - it is the brilliant-idea reroute that
+      // reaches checkpoint 5 by road. Jump there with the reroute already
+      // decided so the Dunkirk arrival + border + ferry flow can be tested.
+      if (cheatBuf.endsWith('dunkirk')) {
+        cheatBuf = '';
+        cheatJumpToCity(5);
+        st.ideaShown = true;      // the idea scene already happened
+        st.ideaRoute = 'dunkirk'; // arrival becomes Dunkirk -> ferry to Dover
+        return;
+      }
       for (let i = 0; i < CITIES.length; i++) {
         if (cheatBuf.endsWith(CITIES[i].name.toLowerCase())) {
           cheatBuf = '';
