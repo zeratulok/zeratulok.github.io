@@ -476,6 +476,22 @@
       const i = base + n;
       const y1 = st._segY[n], w1 = st._segW[n], x1 = st._segX[n], s = st._segS[n];
       if (y1 > H + 30 || y1 < -20) continue;
+      // Roadside delineator posts every 8 segments (white with a reflector dot)
+      if (i % 8 === 0) {
+        const ps = s * (W / 2) * 30; // same world-unit -> px formula as the k-loop
+        if (ps >= 2) {
+          const pw = Math.max(1, ps * 0.055);
+          const ph = ps * 0.50;
+          for (const side of [-1, 1]) {
+            const ppx = x1 + side * 1.12 * w1;
+            if (ppx < -20 || ppx > W + 20) continue;
+            g.fillStyle = winter ? '#cfd8e3' : '#e8edf2';
+            g.fillRect(ppx - pw / 2, y1 - ph, pw, ph);
+            g.fillStyle = side > 0 ? 'rgba(231,76,60,0.9)' : 'rgba(241,196,15,0.9)';
+            g.fillRect(ppx - pw / 2, y1 - ph, pw, Math.max(1, pw));
+          }
+        }
+      }
       const flavour = LEG_SCENERY[Math.min(st.leg, LEG_SCENERY.length - 1)];
       for (let k = 0; k < 3; k++) {
         const h1 = hash01(i * 91 + k * 37 + 11);
@@ -551,7 +567,9 @@
     g.translate(cx, cy);
     if (spin) g.rotate(spin);
     g.scale(scale, scale);
-    // ground shadow
+    // Ground shadow: wide faint base + darker core for a soft grounded look
+    g.fillStyle = 'rgba(0,0,0,0.18)';
+    g.beginPath(); g.ellipse(0, 27, 70, 11, 0, 0, Math.PI * 2); g.fill();
     g.fillStyle = 'rgba(0,0,0,0.30)';
     g.beginPath(); g.ellipse(0, 26, 62, 9, 0, 0, Math.PI * 2); g.fill();
     // wheels
@@ -806,6 +824,14 @@
       g.fillStyle = 'rgba(255,255,255,0.25)';
       g.fillRect(-w / 2 + 4, -h + 6, w - 8, h - 12);
     }
+    // Subtle light-from-above shading over the body for depth
+    const bodyShade = g.createLinearGradient(0, -h, 0, 0);
+    bodyShade.addColorStop(0, 'rgba(255,255,255,0.10)');
+    bodyShade.addColorStop(0.5, 'rgba(255,255,255,0)');
+    bodyShade.addColorStop(1, 'rgba(0,0,0,0.22)');
+    g.fillStyle = bodyShade;
+    if (g.roundRect) { g.beginPath(); g.roundRect(-w / 2, -h, w, h, 6); g.fill(); }
+    else g.fillRect(-w / 2, -h, w, h);
     g.fillStyle = '#c0392b';
     g.fillRect(-w / 2 + 3, -10, 7, 6); g.fillRect(w / 2 - 10, -10, 7, 6);
     // Event extras: an angry driver leaning out (rage) or a polite wave (yield)
@@ -926,6 +952,7 @@
     sky.addColorStop(1, winter ? '#e2eaf1' : theme.skyBot);
     g.fillStyle = sky;
     g.fillRect(0, 0, W, H);
+    drawSunGlow(g, winter);
     drawClouds(g, st);
 
     const base = Math.floor(st.position / SEG_LEN);
@@ -1000,6 +1027,24 @@
       }
     }
 
+    // Non-winter: sparse darker grass patches for texture (stable per segment)
+    if (!winter) {
+      g.fillStyle = 'rgba(38,66,24,0.16)';
+      for (let n = 0; n < DRAW_DIST; n++) {
+        if (!drawn[n]) continue;
+        const i = base + n;
+        const h = hash01(i * 23 + 5);
+        if (h > 0.14) continue; // ~14% of the bands carry a patch
+        const side = h < 0.07 ? -1 : 1;
+        const px = st._segX[n] + side * (1.35 + h * 2.2) * st._segW[n];
+        const py = st._segY[n] - (st._segY[n] - st._segY2[n]) * 0.5;
+        const rw = Math.max(2, st._segW[n] * (0.4 + h * 1.4));
+        g.beginPath();
+        g.ellipse(px, py, rw, Math.max(1, rw * 0.15), 0, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+
     // --- Pass 2b: road on top of the ground, never cut by grass ---
     for (let n = 0; n < DRAW_DIST; n++) {
       if (!drawn[n]) continue;
@@ -1011,6 +1056,9 @@
       roadQuad(g, p1, p2, 1.0, winter
         ? (alt ? '#aebccc' : '#a6b6c8')                              // icy tarmac
         : (alt ? theme.roadA : theme.roadB));                        // tarmac
+      const edgeC = winter ? '#dfe7ee' : '#f2f5f7';                  // solid white edge lines
+      laneDash(g, p1, -p1.w * 0.90, p2, -p2.w * 0.90, edgeC);
+      laneDash(g, p1, p1.w * 0.90, p2, p2.w * 0.90, edgeC);
       if (Math.floor(i / 4) % 2 === 0) {                             // dashed lane lines
         const lc = winter ? '#eef3f8' : '#f7f9f9';
         laneDash(g, p1, -p1.w / 3, p2, -p2.w / 3, lc);
@@ -1018,9 +1066,23 @@
       }
     }
 
+    // Distance haze: softens the far road and ground near the horizon for depth
+    const haze = g.createLinearGradient(0, horizon, 0, horizon + H * 0.14);
+    haze.addColorStop(0, winter ? 'rgba(226,234,241,0.35)' : 'rgba(226,238,246,0.35)');
+    haze.addColorStop(1, 'rgba(226,238,246,0)');
+    g.fillStyle = haze;
+    g.fillRect(0, horizon, W, H * 0.14);
+
     // Roadside scenery (trees, animals, flowers, reindeer) - after the road so
     // nothing covers it, before traffic/player so cars drive in front of it.
     drawRoadScenery(g, st, base, winter);
+    // Soft vignette: gently darkens the screen edges for a cinematic feel
+    const vig = g.createRadialGradient(W / 2, H * 0.52, Math.min(W, H) * 0.42,
+      W / 2, H * 0.52, Math.max(W, H) * 0.78);
+    vig.addColorStop(0, 'rgba(10,16,28,0)');
+    vig.addColorStop(1, 'rgba(10,16,28,0.16)');
+    g.fillStyle = vig;
+    g.fillRect(0, 0, W, H);
     // Boost streaks + winter snowfall on top of the world
     if (st.boostActive > 0) drawSpeedLines(g, st);
     if (winter) drawSnowfall(g, st);
@@ -1043,6 +1105,19 @@
       g.beginPath(); g.ellipse(cx - s * 0.9, cy + s * 0.2, s * 0.85, s * 0.48, 0, 0, Math.PI * 2); g.fill();
       g.beginPath(); g.ellipse(cx + s * 0.95, cy + s * 0.18, s * 0.95, s * 0.52, 0, 0, Math.PI * 2); g.fill();
     }
+  }
+
+  // Soft radial sun glow in the upper sky. Cheap single gradient shared by
+  // the driving and border scenes for a warmer, richer sky.
+  function drawSunGlow(g, winter) {
+    const sx = W * 0.76, sy = H * 0.14;
+    const r = Math.min(W, H) * 0.22;
+    const glow = g.createRadialGradient(sx, sy, 0, sx, sy, r);
+    glow.addColorStop(0, winter ? 'rgba(255,250,235,0.50)' : 'rgba(255,244,194,0.60)');
+    glow.addColorStop(0.45, winter ? 'rgba(255,250,235,0.16)' : 'rgba(255,238,160,0.20)');
+    glow.addColorStop(1, 'rgba(255,244,194,0)');
+    g.fillStyle = glow;
+    g.beginPath(); g.arc(sx, sy, r, 0, Math.PI * 2); g.fill();
   }
 
   // ---------------- Winter snowfall (driving view) ----------------
@@ -1224,6 +1299,14 @@
       intermediate: { download: 7.0, upload: 5.5, connect: 3.5 },
       expert:       { download: 9.5, upload: 6.5, connect: 4.0 }
     }[diff] || { download: 7.0, upload: 5.5, connect: 3.5 };
+
+    // ETA mini-game difficulty: faster NPC competition on higher levels, but
+    // Adriano's shove recharges quicker too so he can fight back.
+    const etaDiff = {
+      beginner:     { npcSpeed: 0.10, pushCd: 3.0 },
+      intermediate: { npcSpeed: 0.125, pushCd: 2.4 },
+      expert:       { npcSpeed: 0.15, pushCd: 1.8 }
+    }[diff] || { npcSpeed: 0.125, pushCd: 2.4 };
 
     const hints = isMobile ? [
       'Steer with the d-pad on the left',
@@ -2467,7 +2550,7 @@
       st.etaMsgT = dur || 2.2;
     }
 
-    const ETA_PUSH_CD = 3.0; // seconds for Adriano's shove to recharge
+    const ETA_PUSH_CD = etaDiff.pushCd; // seconds for Adriano's shove to recharge (difficulty-scaled)
 
     // Adriano's shove attack: a wide burst that throws every traveller within
     // reach away from him - randomly they either stumble back on their feet
@@ -2678,7 +2761,7 @@
           e.lingerT = 1.1 + Math.random() * 1.5;
           e.moving = false;
         } else {
-          const sp = W * 0.10;
+          const sp = W * etaDiff.npcSpeed;
           e.x += (dx / dist) * sp * dts;
           e.y += (dy / dist) * sp * dts;
           e.faceDir = dx >= 0 ? 1 : -1;
@@ -3373,7 +3456,9 @@
       g.fillRect(0, groundY, W, H - groundY);
       g.fillStyle = winter ? '#93a1b0' : '#6f6f6f';
       g.fillRect(0, roadY, W, H - roadY);
-      const dashOff = ((st.clockMs * 0.06) % 64 + 64) % 64;
+      // Dashes are world-fixed: the camera is locked on the booth, so the
+      // markings must not scroll while the car is stopped at the window.
+      const dashOff = 0;
       g.fillStyle = '#f7f9f9';
       for (let x = -dashOff; x < W; x += 64) g.fillRect(x, roadY + (H - roadY) / 2 - 2, 32, 4);
       // UK booth + officer (same placement as the border cinematic)
@@ -3510,6 +3595,11 @@
       wall.addColorStop(1, '#c3ced6');
       g.fillStyle = wall;
       g.fillRect(x - bw / 2, topY, bw, bh);
+      // Base shadow on the road + darker right side strip for depth
+      g.fillStyle = 'rgba(0,0,0,0.18)';
+      g.beginPath(); g.ellipse(x, roadY + 3, bw * 0.62, 6, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = 'rgba(0,0,0,0.10)';
+      g.fillRect(x + bw / 2 - bw * 0.18, topY, bw * 0.18, bh);
       // roof (+ snow cap in winter)
       g.fillStyle = '#3b4a5a';
       g.fillRect(x - bw / 2 - 8, topY - 10, bw + 16, 12);
@@ -3648,21 +3738,95 @@
       sky.addColorStop(1, winter ? '#e2eaf1' : '#d9eef7');
       g.fillStyle = sky;
       g.fillRect(0, 0, W, groundY);
+      drawSunGlow(g, winter);
+      // Distant hills behind the skyline (slow parallax, world-fixed)
+      g.fillStyle = winter ? 'rgba(150,166,186,0.45)' : 'rgba(122,150,120,0.40)';
+      g.beginPath();
+      g.moveTo(0, groundY);
+      for (let px = 0; px <= W; px += 8) {
+        const wx = px + st.borderScroll * 0.12;
+        const hy = groundY - H * 0.05 * (0.6 + 0.4 * Math.sin(wx * 0.004) + 0.25 * Math.sin(wx * 0.011 + 2));
+        g.lineTo(px, hy);
+      }
+      g.lineTo(W, groundY);
+      g.closePath();
+      g.fill();
       drawClouds(g, st);
       drawSkylineStrip(g, groundY, H * 0.07, winter ? 'rgba(122,138,163,0.5)' : 'rgba(90,105,130,0.5)',
-        st.clockMs * 0.003 + st.borderScroll * 0.3, Math.max(40, W / 16), winter);
+        st.borderScroll * 0.3, Math.max(40, W / 16), winter);
+      // A few birds drifting in the sky (ambient, clock-driven like the clouds)
+      g.strokeStyle = winter ? 'rgba(90,100,115,0.55)' : 'rgba(60,70,85,0.6)';
+      g.lineWidth = 1.5;
+      for (let i = 0; i < 3; i++) {
+        const bh = hash01(i * 41 + 9);
+        const bx = ((bh * W + st.clockMs * 0.02 * (0.5 + bh)) % (W + 60)) - 30;
+        const by = H * (0.10 + bh * 0.22);
+        const bs = 4 + bh * 3;
+        g.beginPath();
+        g.moveTo(bx - bs, by);
+        g.quadraticCurveTo(bx - bs / 2, by - bs * 0.7, bx, by);
+        g.quadraticCurveTo(bx + bs / 2, by - bs * 0.7, bx + bs, by);
+        g.stroke();
+      }
 
       // grass + road with scrolling centre dashes
       g.fillStyle = winter ? '#e9eef4' : '#79b34a';
       g.fillRect(0, groundY, W, H - groundY);
       g.fillStyle = winter ? '#93a1b0' : '#6f6f6f';
       g.fillRect(0, roadY, W, H - roadY);
-      const dashOff = (((st.clockMs * 0.06 - st.borderScroll) % 64) + 64) % 64;
+      // Dashes are world-fixed: phase must track +scroll so they flow LEFT
+      // with the trees/posts during drive_uk (negative sign reversed them).
+      const dashOff = ((st.borderScroll % 64) + 64) % 64;
       g.fillStyle = '#f7f9f9';
       for (let x = -dashOff; x < W; x += 64) g.fillRect(x, roadY + (H - roadY) / 2 - 2, 32, 4);
+      // White shoulder line at the top edge of the road
+      g.fillStyle = 'rgba(247,249,249,0.85)';
+      g.fillRect(0, roadY, W, 2);
+      // Stop lines just before each border post (world-fixed)
+      g.fillStyle = 'rgba(247,249,249,0.8)';
+      const slFr = 0.60 * W - st.borderScroll;
+      const slUk = 2.10 * W - st.borderScroll;
+      if (slFr > -12 && slFr < W + 12) g.fillRect(slFr, roadY + 4, 5, H - roadY - 8);
+      if (slUk > -12 && slUk < W + 12) g.fillRect(slUk, roadY + 4, 5, H - roadY - 8);
 
       // roadside scenery (world coords shifted by the scroll)
       const scroll = st.borderScroll;
+      // Rustic fence along the grass verge: world-fixed posts; the rails are
+      // uniform horizontally so they need no scroll phase
+      const fenceBaseY = groundY + (roadY - groundY) * 0.4;
+      const fenceH = H * 0.030;
+      g.fillStyle = winter ? 'rgba(160,170,182,0.85)' : 'rgba(122,101,74,0.85)';
+      const fenceStart = Math.floor(scroll / 46) * 46;
+      for (let wx = fenceStart; wx < scroll + W + 46; wx += 46) {
+        const sx = wx - scroll;
+        if (sx < -4 || sx > W + 4) continue;
+        g.fillRect(sx - 1.5, fenceBaseY - fenceH, 3, fenceH);
+      }
+      g.fillRect(0, fenceBaseY - fenceH * 0.75, W, 2);
+      g.fillRect(0, fenceBaseY - fenceH * 0.35, W, 2);
+      // Flowers scattered on the grass (summer) or soft snow mounds (winter)
+      if (!winter) {
+        const flowerColors = ['#e74c3c', '#f1c40f', '#ffffff', '#af7ac5'];
+        const fStart = Math.floor(scroll / 90) * 90;
+        for (let wx = fStart; wx < scroll + W + 90; wx += 90) {
+          const h = hash01(Math.floor(wx / 90) * 31 + 7);
+          const sx = wx - scroll + h * 40;
+          if (sx < -4 || sx > W + 4) continue;
+          const fy = groundY + (roadY - groundY) * (0.15 + h * 0.7);
+          g.fillStyle = flowerColors[Math.floor(h * 4) % 4];
+          g.beginPath(); g.arc(sx, fy, 2.2, 0, Math.PI * 2); g.fill();
+        }
+      } else {
+        g.fillStyle = 'rgba(255,255,255,0.5)';
+        const sStart = Math.floor(scroll / 120) * 120;
+        for (let wx = sStart; wx < scroll + W + 120; wx += 120) {
+          const h = hash01(Math.floor(wx / 120) * 13 + 3);
+          const sx = wx - scroll + h * 50;
+          if (sx < -20 || sx > W + 20) continue;
+          const fy = groundY + (roadY - groundY) * (0.2 + h * 0.6);
+          g.beginPath(); g.ellipse(sx, fy, 14 + h * 10, 3.5, 0, 0, Math.PI * 2); g.fill();
+        }
+      }
       const treeAt = function (wx, sz) {
         const sx = wx - scroll;
         if (sx < -90 || sx > W + 90) return;
@@ -3688,6 +3852,13 @@
         g.lineWidth = 4;
         g.beginPath(); g.moveTo(lx, groundY + (roadY - groundY) * 0.35); g.lineTo(lx, ltop); g.stroke();
         g.beginPath(); g.moveTo(lx, ltop); g.quadraticCurveTo(lx + 18, ltop, lx + 22, ltop + H * 0.015); g.stroke();
+        // soft warm glow around the lamp
+        const lampGlow = g.createRadialGradient(lx + 23, ltop + H * 0.022, 2,
+          lx + 23, ltop + H * 0.022, 26);
+        lampGlow.addColorStop(0, 'rgba(247,220,111,0.25)');
+        lampGlow.addColorStop(1, 'rgba(247,220,111,0)');
+        g.fillStyle = lampGlow;
+        g.beginPath(); g.arc(lx + 23, ltop + H * 0.022, 26, 0, Math.PI * 2); g.fill();
         g.fillStyle = '#f7dc6f';
         g.beginPath(); g.ellipse(lx + 23, ltop + H * 0.022, 7, 5, 0, 0, Math.PI * 2); g.fill();
       }
@@ -3865,6 +4036,14 @@
         g.restore();
       }
 
+      // Soft vignette for a cinematic feel (drawn before the fade so the
+      // fade stays on top)
+      const vigB = g.createRadialGradient(W / 2, H * 0.52, Math.min(W, H) * 0.42,
+        W / 2, H * 0.52, Math.max(W, H) * 0.78);
+      vigB.addColorStop(0, 'rgba(10,16,28,0)');
+      vigB.addColorStop(1, 'rgba(10,16,28,0.16)');
+      g.fillStyle = vigB;
+      g.fillRect(0, 0, W, H);
       // fade to black, then the ETA screen takes over
       if (id === 'fade') {
         g.fillStyle = 'rgba(0,0,0,' + Math.min(1, t / step.dur).toFixed(3) + ')';
