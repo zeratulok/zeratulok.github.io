@@ -68,9 +68,8 @@ Never use `git reset --hard` — rebase is the established, non-destructive path
     diff -r --exclude=.git /home/zeratulok/csiga_project_qwen4_codex \
       /home/zeratulok/zeratulok.github.io/csiga_project_qwen4_codex && echo FOLDERS_IDENTICAL
 
-## Last known good deploy (2026-12-28)
+## Last known good deploy (2026-12-29)
 
-- Project HEAD: `0a2b335` (clean tree) - ETA letterbox only during the scripted gameplay beats (not the outro); P removed as a pause shortcut (ESC only) so city-name cheats like 'paris' work; ETA shove attack buff - ~2x reach (~127px), stronger/varied knockback, random per-NPC fall outcome, ring effect scaled to match
-- Site deploy commit: `d18bfbc` ("Update csiga_project_qwen4_codex to 0a2b335: ..."), pushed on top of `8eacfbe`
-- Pages build: `built @ d18bfbc...`, site verified HTTP 200
-- A doc-only refresh of this section (DEPLOY.md update) follows immediately after `d18bfbc`; that doc deploy is the new parity baseline
+- Project HEAD: `a52060f` (clean tree) - ETA outro road dashes frozen (no longer scroll while the car is stopped at the UK BORDER FORCE booth); carried since 0a2b335: border static road markings + ETA difficulty scaling (fca5539), Wimbledon/border scene visual polish (c4bbf31)
+- Site deploy commit: `c704e29` ("Update csiga_project_qwen4_codex to a52060f: ..."), pushed on top of `080582f`; build `built @ c704e29`, live bonus_mission_wimbledon.js verified to contain the frozen-dash fix, site HTTP 200
+- A doc-only refresh of this section (DEPLOY.md update) follows immediately after `c704e29`; that doc deploy is the new parity baseline
