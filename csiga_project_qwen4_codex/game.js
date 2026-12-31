@@ -489,14 +489,14 @@ function playMusicForChar(idx) {
 }
 
 // The Trabant pub end scene plays its own looping celebratory track, cached
-// under the 'end' key. The winter (December) theme swaps in the Christmas
-// track instead, cached under 'endXmas'. musicChar becomes the key so the
+// under the 'end' key. The Christmas season swaps in the Christmas track
+// instead, cached under 'endXmas'. musicChar becomes the key so the
 // stage tracks know to yield. The Wimbledon road-trip bonus mission plays
 // its own looping racing tune, cached under 'wimbledon'.
 function playEndMusic() {
   if (musicPct <= 0) return;
   stopMusic();
-  const xmas = !!WINTER_MODE;
+  const xmas = XMAS_MODE;
   const key = xmas ? 'endXmas' : 'end';
   const other = xmas ? 'end' : 'endXmas';
   if (musicEls[other]) { try { musicEls[other].pause(); musicEls[other].currentTime = 0; } catch (e) {} }
@@ -681,13 +681,49 @@ let mouse = { x: 0, y: 0, left: false, right: false, over: false, lastMoveClock:
 // mouse-indicator idle timeout (deterministic under headless stepping).
 let globalClock = 0;
 
-// --- Winter seasonal theme -----------------------------------------------
-// Active when the real-world month is December or January; outside the winter
-// months the game uses the normal themes (fully reversible). Hidden cheat:
-// typing "winter" on the intro screen toggles it for testing, same idea as
-// the "end" cheat.
-const WINTER_MONTHS = [11, 0];
-let WINTER_MODE = WINTER_MONTHS.includes(new Date().getMonth());
+// --- Seasonal themes --------------------------------------------------------
+// Three windows, driven by the real-world date:
+//   Dec 1-26       christmas: trees, bejglis, Santa flybys, pub surprise
+//   Dec 27-Jan 1   newyear:   night sky, fireworks, confetti, balloons, BÚÉK!
+//   Jan 2-Feb 1    winter:    plain winter (snow, gear, snowballs only)
+// Outside those windows the game uses the normal themes. Snow, winter gear,
+// the snowball weapon and the split scenes belong to every winter window
+// (WINTER_MODE); Christmas-only bits are gated by XMAS_MODE, New Year bits
+// by NY_MODE. Hidden cheats on the intro screen: "winter" cycles the seasons
+// for testing, "xmas"/"ny"/"none" force one.
+function computeSeason(d) {
+  const m = d.getMonth(), day = d.getDate();
+  if (m === 11) return day <= 26 ? 'christmas' : 'newyear';
+  if (m === 0) return day === 1 ? 'newyear' : 'winter';
+  if (m === 1) return day === 1 ? 'winter' : 'none';
+  return 'none';
+}
+let SEASON = computeSeason(new Date());
+let WINTER_MODE = SEASON !== 'none';
+let XMAS_MODE = SEASON === 'christmas';
+let NY_MODE = SEASON === 'newyear';
+function applySeason(s) {
+  SEASON = s;
+  WINTER_MODE = s !== 'none';
+  XMAS_MODE = s === 'christmas';
+  NY_MODE = s === 'newyear';
+}
+let seasonCheckAt = 5000;
+// Re-apply a season everywhere: regenerate decorations for the new theme,
+// refresh the menu UI and weapon button, clear any in-flight Santa and reset
+// all fireworks shows. Used by the intro-screen cheats and the periodic
+// midnight season check in gameLoop.
+function refreshSeason(s) {
+  applySeason(s);
+  recalcLevels();
+  updateWinterUI();
+  updateWeaponBtn();
+  resetWorldFireworks();
+  santaFly = null;
+  nextSantaAt = 0;
+  menuFw.rockets = []; menuFw.bursts = []; menuFw.nextAt = 0;
+  endFw.rockets = []; endFw.bursts = []; endFw.nextAt = 0;
+}
 
 // Winter default weapon: in winter every character throws snowballs instead
 // of their signature weapon. The swap-weapon button (next to dodge/ally) flips
@@ -731,8 +767,14 @@ function updateWeaponBtn() {
 let menuSnowFlakes = [];
 let menuSnowScreen = '';
 let menuSnowShownAt = 0;
+// New Year fireworks over the menu screens (rocket list, burst list, next
+// spawn time); cleared whenever the visible screen changes.
+let menuFw = { rockets: [], bursts: [], nextAt: 0 };
 function updateWinterUI() {
   document.body.classList.toggle('winter-ui', WINTER_MODE);
+  document.body.classList.toggle('ny-ui', NY_MODE);
+  const banner = document.getElementById('ny-banner');
+  if (banner) banner.classList.toggle('hidden', !NY_MODE);
 }
 function menuScreenName() {
   if (!WINTER_MODE) return '';
@@ -752,6 +794,7 @@ function updateMenuSnow(dt) {
     menuSnowScreen = screen;
     menuSnowShownAt = globalClock;
     menuSnowFlakes = [];
+    menuFw.rockets = []; menuFw.bursts = []; menuFw.nextAt = 0;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     canvas.classList.toggle('hidden', !screen);
   }
@@ -760,6 +803,22 @@ function updateMenuSnow(dt) {
   const w = window.innerWidth, h = window.innerHeight;
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
   const age = globalClock - menuSnowShownAt;
+  // New Year: fireworks run over the menu screens from the first seconds,
+  // independent of the snow's quiet period.
+  if (NY_MODE) {
+    ctx.clearRect(0, 0, w, h);
+    const now = globalClock;
+    if (age >= 1200) {
+      if (menuFw.nextAt <= 0) menuFw.nextAt = now + 400 + Math.random() * 800;
+      if (now >= menuFw.nextAt && menuFw.rockets.length < 4) {
+        menuFw.nextAt = now + 500 + Math.random() * 900;
+        fwSpawnRocket(menuFw.rockets, now, 40 + Math.random() * (w - 80), h + 6,
+          h * (0.10 + Math.random() * 0.30), (Math.random() - 0.5) * 60);
+      }
+      fwStep(menuFw.rockets, menuFw.bursts, now);
+    }
+    fwDraw(ctx, menuFw.rockets, menuFw.bursts, now, 0, 0);
+  }
   if (age < 2000) return; // 2s quiet period: the sky stays clear
   const ramp = Math.min(1, (age - 2000) / 5000); // ease in over 5s
   const target = Math.round(8 + 42 * ramp);
@@ -777,7 +836,7 @@ function updateMenuSnow(dt) {
       });
     }
   }
-  ctx.clearRect(0, 0, w, h);
+  if (!NY_MODE) ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = '#ffffff';
   const s = dt / 1000;
   for (let i = menuSnowFlakes.length - 1; i >= 0; i--) {
@@ -806,6 +865,106 @@ function camOutdoors(cam) { return !cam || cam.x + W * 0.5 <= SPLIT_X; }
 function enemyWearsGear(type, seed) {
   if (type === 'shopper' || type === 'bikini' || type === 'worker') return true;
   return type === 'serverEnemy' && (seed === undefined || seed >= 0.5);
+}
+
+// --- New Year fireworks ------------------------------------------------------
+// Deterministic, timestamp-driven particle show. Every rocket and spark stores
+// its spawn time and its position is derived from (now - born), so nothing
+// drifts under frame drops or headless time-stepping. Rockets climb from the
+// ground and burst into a ring of sparkling sparks that sag slightly under
+// gravity and fade out. Used only while NY_MODE is on.
+const FW_PALETTE = [
+  ['#ff4d6d', '#ffc2d1'], ['#ffd166', '#fff3b0'], ['#6ee7b7', '#d1fae5'],
+  ['#60a3ff', '#bfdbfe'], ['#c084fc', '#e9d5ff'], ['#ff9f1a', '#fde68a'],
+  ['#5eead4', '#ccfbf1']
+];
+const FW_GRAVITY = 55; // px/s^2 gentle sag on burst sparks
+
+function fwSpawnRocket(list, now, x0, y0, targetY, drift) {
+  list.push({
+    born: now, x0, y0, targetY, drift,
+    dur: 650 + Math.random() * 500,
+    colors: FW_PALETTE[Math.floor(Math.random() * FW_PALETTE.length)]
+  });
+}
+
+function fwSpawnBurst(list, now, x, y, colors, big) {
+  const n = big ? 44 : 30;
+  const base = (big ? 105 : 78) * (0.4 + Math.random() * 0.8);
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + (Math.random() - 0.5) * 0.22;
+    list.push({
+      born: now, bx: x, by: y,
+      vx: Math.cos(a) * base, vy: Math.sin(a) * base * 0.9,
+      life: 1050 + Math.random() * 650,
+      r: 1.5 + Math.random() * 1.9,
+      col: colors[i % 2]
+    });
+  }
+}
+
+function fwStep(rockets, bursts, now) {
+  for (let i = rockets.length - 1; i >= 0; i--) {
+    const r = rockets[i];
+    if (now - r.born >= r.dur) {
+      fwSpawnBurst(bursts, now, r.x0 + r.drift, r.targetY, r.colors, Math.random() < 0.3);
+      rockets.splice(i, 1);
+    }
+  }
+  for (let i = bursts.length - 1; i >= 0; i--) {
+    if (now - bursts[i].born > bursts[i].life + 150) bursts.splice(i, 1);
+  }
+}
+
+function fwDraw(g, rockets, bursts, now, camX, camY) {
+  for (const r of rockets) {
+    const age = now - r.born;
+    const k = Math.min(1, age / r.dur);
+    const x = r.x0 + r.drift * k - camX;
+    const y = r.y0 + (r.targetY - r.y0) * k - camY;
+    g.strokeStyle = 'rgba(255,214,140,0.55)';
+    g.lineWidth = 1.6;
+    g.beginPath();
+    g.moveTo(x - r.drift * 0.08, y - (r.targetY - r.y0) * 0.08);
+    g.lineTo(x, y);
+    g.stroke();
+    g.fillStyle = '#fff6d8';
+    g.beginPath(); g.arc(x, y, 2.1, 0, Math.PI * 2); g.fill();
+  }
+  for (const b of bursts) {
+    const age = now - b.born;
+    const s = age / 1000;
+    const fade = age > b.life * 0.55 ? 1 - (age - b.life * 0.55) / (b.life * 0.45) : 1;
+    const px = b.bx + b.vx * s - camX;
+    const py = b.by + b.vy * s + 0.5 * FW_GRAVITY * s * s - camY;
+    g.globalAlpha = Math.max(0, fade) * (0.75 + 0.25 * Math.sin(age * 0.012));
+    g.fillStyle = b.col;
+    g.beginPath();
+    g.arc(px, py, Math.max(0.4, b.r * (0.55 + 0.45 * fade)), 0, Math.PI * 2);
+    g.fill();
+  }
+  g.globalAlpha = 1;
+}
+
+// World show: rockets launch from the ground somewhere in the camera view and
+// burst in the sky above the horizon. Stepped with the rest of the gameplay.
+const fwWorld = { rockets: [], bursts: [], nextAt: 0 };
+function resetWorldFireworks() { fwWorld.rockets = []; fwWorld.bursts = []; fwWorld.nextAt = 0; }
+function updateWorldFireworks(cam) {
+  if (!NY_MODE || !cam) return;
+  const now = globalClock;
+  if (fwWorld.nextAt <= 0) fwWorld.nextAt = now + 900 + Math.random() * 1600;
+  if (now >= fwWorld.nextAt && fwWorld.rockets.length < 3) {
+    fwWorld.nextAt = now + 1400 + Math.random() * 2400;
+    const x = cam.x + 50 + Math.random() * Math.max(60, W - 100);
+    const targetY = cam.y + H * (0.05 + Math.random() * 0.24);
+    fwSpawnRocket(fwWorld.rockets, now, x, groundY(), targetY, (Math.random() - 0.5) * 50);
+  }
+  fwStep(fwWorld.rockets, fwWorld.bursts, now);
+}
+function drawWorldFireworks(cam) {
+  if (!NY_MODE || !cam) return;
+  fwDraw(ctx, fwWorld.rockets, fwWorld.bursts, globalClock, cam.x, cam.y);
 }
 
 // --- Per-character game state ---
@@ -1128,11 +1287,25 @@ function spawnAmbient(state) {
       spawnParticle(cam.x + Math.random() * maxX, cam.y - 10,
         0.2 + Math.random() * 0.3, 0.7 + Math.random() * 0.5, 7000,
         2 + Math.random() * 1.5, 'rgba(255,255,255,0.85)');
+      // New Year: confetti drifts down together with the snow
+      if (NY_MODE && Math.random() < 0.30 * ambP) {
+        const confCols = ['#ff4d6d', '#ffd166', '#6ee7b7', '#60a3ff', '#c084fc'];
+        spawnParticle(cam.x + Math.random() * maxX, cam.y - 10,
+          (Math.random() - 0.5) * 0.6, 0.5 + Math.random() * 0.4, 6000,
+          2.5 + Math.random() * 2, confCols[Math.floor(Math.random() * confCols.length)]);
+      }
     }
   } else if (currentChar === 4 && Math.random() < 0.12 * ambP) {
     // snow in Switzerland (year-round)
     spawnParticle(cam.x + Math.random() * W, cam.y - 10,
       0.2 + Math.random() * 0.3, 0.7 + Math.random() * 0.5, 7000, 2 + Math.random() * 1.5, 'rgba(255,255,255,0.85)');
+    // New Year: confetti over the Swiss snow as well
+    if (NY_MODE && Math.random() < 0.30 * ambP) {
+      const confCols = ['#ff4d6d', '#ffd166', '#6ee7b7', '#60a3ff', '#c084fc'];
+      spawnParticle(cam.x + Math.random() * W, cam.y - 10,
+        (Math.random() - 0.5) * 0.6, 0.5 + Math.random() * 0.4, 6000,
+        2.5 + Math.random() * 2, confCols[Math.floor(Math.random() * confCols.length)]);
+    }
   } else if (currentChar === 1 && Math.random() < 0.06 * ambP) {
     // falling leaves in the forest
     spawnParticle(cam.x + Math.random() * W, cam.y - 10,
@@ -1249,6 +1422,16 @@ function generateCityDecorations() {
       else if (r < 0.78) decs.push({ type: 'snowpatch', x: x + 40, bandOff: bandOff(), w: 44 + Math.random() * 34, h: 10 });
     }
   }
+  // New Year: festive balloons tied somewhere along the street
+  if (NY_MODE) {
+    for (let bx = 180 + Math.random() * 140; bx < 4800; bx += 560 + Math.random() * 480) {
+      const bh = 46 + Math.random() * 24;
+      decs.push({ type: 'balloon', x: bx, bandOff: 0.08 + Math.random() * 0.55, w: Math.round(bh * 0.55), h: bh });
+    }
+    for (let cx = 450 + Math.random() * 200; cx < 4800; cx += 950 + Math.random() * 700) {
+      decs.push({ type: 'champagne', x: cx, bandOff: 0.12 + Math.random() * 0.45, w: 50, h: 44 });
+    }
+  }
   return decs;
 }
 
@@ -1325,17 +1508,21 @@ function generateForestDecorations() {
     else if (r < 0.93) decs.push({ type: 'stump', x: gx + 25, bandOff: bandOff(), w: 18, h: 14 });
     else if (r < 0.97) decs.push({ type: 'log', x: gx + 5, bandOff: bandOff(), w: 52, h: 14 });
   }
-  // Decorated Christmas trees scattered through the forest (kept mid-band so
-  // they never dominate the foreground the way the tall trees can)
+  // Decorated Christmas trees scattered through the forest (Christmas season
+  // only; kept mid-band so they never dominate the foreground the way the tall
+  // trees can)
+  if (XMAS_MODE) {
   for (let cx = 300; cx < 4700; cx += 550 + Math.random() * 500) {
     const th = 68 + Math.random() * 42;
     const d = { type: 'xmastree', x: cx, w: Math.round(th * 0.62), h: th,
                 bandOff: 0.12 + Math.random() * 0.45 };
     decs.push(d);
   }
+  }
   // Christmas bake left in the forest: plates with two bejglis. The variants
   // alternate (plain / snail-shaped csiga-bejgli) so both always appear; sizes,
   // depths and spacing stay irregular like the rest of the scenery.
+  if (XMAS_MODE) {
   let bejgliIdx = 0;
   for (let bx = 240 + Math.random() * 120; bx < 4700; bx += 560 + Math.random() * 560) {
     const bw = Math.round(56 + Math.random() * 28);
@@ -1343,6 +1530,7 @@ function generateForestDecorations() {
       type: (bejgliIdx++ % 2 === 0) ? 'csigabejgli' : 'bejgli',
       x: bx, bandOff: 0.12 + Math.random() * 0.55, w: bw, h: Math.round(bw * 0.36)
     });
+  }
   }
   // Winter: snowmen in the clearings and drifted snow under the trees
   if (WINTER_MODE) {
@@ -1352,6 +1540,16 @@ function generateForestDecorations() {
       // Winter: drifted snow under the trees (more patches, a bit wider, so the
       // forest floor reads snowier on top of the snow-dusted ground tint)
       else if (r < 0.88) decs.push({ type: 'snowpatch', x: x + 30, bandOff: bandOff(), w: 50 + Math.random() * 40, h: 11 });
+    }
+  }
+  // New Year: party balloons floating over the forest clearings
+  if (NY_MODE) {
+    for (let bx = 260 + Math.random() * 160; bx < 4700; bx += 620 + Math.random() * 520) {
+      const bh = 44 + Math.random() * 26;
+      decs.push({ type: 'balloon', x: bx, bandOff: 0.15 + Math.random() * 0.5, w: Math.round(bh * 0.55), h: bh });
+    }
+    for (let cx = 500 + Math.random() * 200; cx < 4700; cx += 950 + Math.random() * 700) {
+      decs.push({ type: 'champagne', x: cx, bandOff: 0.12 + Math.random() * 0.45, w: 50, h: 44 });
     }
   }
   return decs;
@@ -1401,6 +1599,16 @@ function generateResidentialDecorations() {
       else if (r < 0.78) decs.push({ type: 'snowpatch', x: x + 35, bandOff: bandOff(), w: 44 + Math.random() * 34, h: 10 });
     }
   }
+  // New Year: balloons bobbing in the front gardens
+  if (NY_MODE) {
+    for (let bx = 150 + Math.random() * 120; bx < 4800; bx += 520 + Math.random() * 420) {
+      const bh = 42 + Math.random() * 24;
+      decs.push({ type: 'balloon', x: bx, bandOff: 0.1 + Math.random() * 0.5, w: Math.round(bh * 0.55), h: bh });
+    }
+    for (let cx = 450 + Math.random() * 200; cx < 4800; cx += 950 + Math.random() * 700) {
+      decs.push({ type: 'champagne', x: cx, bandOff: 0.12 + Math.random() * 0.45, w: 50, h: 44 });
+    }
+  }
   return decs;
 }
 
@@ -1435,6 +1643,16 @@ function generateFactoryDecorations() {
     if (r < 0.38) decs.push({ type: 'oilstain', x, bandOff: bandOff(), w: 26 + Math.random() * 22, h: 8 });
     else if (r < 0.60) decs.push({ type: 'hazardstripe', x: x + 30, bandOff: bandOff(), w: 60, h: 6 });
     else if (r < 0.78) decs.push({ type: 'bolt', x: x + 10, bandOff: bandOff(), w: 5, h: 5 });
+  }
+  // New Year: party balloons and a champagne corner on the factory slab
+  if (NY_MODE) {
+    for (let bx = 300 + Math.random() * 200; bx < 4700; bx += 700 + Math.random() * 600) {
+      const bh = 40 + Math.random() * 22;
+      decs.push({ type: 'balloon', x: bx, bandOff: 0.12 + Math.random() * 0.45, w: Math.round(bh * 0.55), h: bh });
+    }
+    for (let cx = 450 + Math.random() * 200; cx < 4700; cx += 950 + Math.random() * 700) {
+      decs.push({ type: 'champagne', x: cx, bandOff: 0.12 + Math.random() * 0.45, w: 50, h: 44 });
+    }
   }
   return decs;
 }
@@ -1478,11 +1696,23 @@ function generateSwissDecorations() {
     if (r < 0.40) decs.push({ type: 'snowpatch', x, bandOff: bandOff(), w: 44 + Math.random() * 34, h: 10 });
     else if (r < 0.62) decs.push({ type: 'flatstone', x: x + 40, bandOff: bandOff(), w: 24, h: 9 });
   }
-  // Decorated Christmas trees standing among the alpine pines
+  // Decorated Christmas trees standing among the alpine pines (Christmas only)
+  if (XMAS_MODE) {
   for (let cx = 250; cx < 4700; cx += 600 + Math.random() * 500) {
     const th = 52 + Math.random() * 34;
     decs.push({ type: 'xmastree', x: cx, w: Math.round(th * 0.62), h: th,
                 bandOff: 0.10 + Math.random() * 0.5 });
+  }
+  }
+  // New Year: balloons above the snowy meadow
+  if (NY_MODE) {
+    for (let bx = 300 + Math.random() * 180; bx < 4700; bx += 640 + Math.random() * 540) {
+      const bh = 46 + Math.random() * 26;
+      decs.push({ type: 'balloon', x: bx, bandOff: 0.12 + Math.random() * 0.5, w: Math.round(bh * 0.55), h: bh });
+    }
+    for (let cx = 500 + Math.random() * 200; cx < 4700; cx += 950 + Math.random() * 700) {
+      decs.push({ type: 'champagne', x: cx, bandOff: 0.12 + Math.random() * 0.45, w: 50, h: 44 });
+    }
   }
   return decs;
 }
@@ -1511,6 +1741,16 @@ function generateServerDecorations() {
     if (r < 0.36) decs.push({ type: 'floorvent', x, bandOff: bandOff(), w: 32, h: 14 });
     else if (r < 0.66) decs.push({ type: 'cablebundle', x: x + 30, bandOff: bandOff(), w: 62, h: 8 });
     else if (r < 0.82) decs.push({ type: 'floormark', x: x + 15, bandOff: bandOff(), w: 52, h: 4 });
+  }
+  // New Year: a few party balloons inside the data centre
+  if (NY_MODE) {
+    for (let bx = 350 + Math.random() * 200; bx < 4800; bx += 700 + Math.random() * 600) {
+      const bh = 40 + Math.random() * 22;
+      decs.push({ type: 'balloon', x: bx, bandOff: 0.1 + Math.random() * 0.6, w: Math.round(bh * 0.55), h: bh });
+    }
+    for (let cx = 450 + Math.random() * 200; cx < 4800; cx += 950 + Math.random() * 700) {
+      decs.push({ type: 'champagne', x: cx, bandOff: 0.12 + Math.random() * 0.45, w: 50, h: 44 });
+    }
   }
   return decs;
 }
@@ -1541,11 +1781,23 @@ function generateWinterOutdoorDecorations() {
     else if (r < 0.68) decs.push({ type: 'snowpatch', x: x + 35, bandOff: bandOff(), w: 44 + Math.random() * 34, h: 10 });
     else if (r < 0.84) decs.push({ type: 'rock', x: x + 60, bandOff: bandOff(), w: 22 + Math.random() * 14, h: 13 });
   }
-  // A Christmas tree or two waiting by the building entrance
+  // A Christmas tree or two waiting by the building entrance (Christmas only)
+  if (XMAS_MODE) {
   for (let cx = SPLIT_X - 520; cx < SPLIT_X - 220; cx += 260) {
     const th = 56 + Math.random() * 22;
     decs.push({ type: 'xmastree', x: cx + Math.random() * 60, w: Math.round(th * 0.62), h: th,
                 bandOff: 0.12 + Math.random() * 0.4 });
+  }
+  }
+  // New Year: balloons on the snowy lot outside the building
+  if (NY_MODE) {
+    for (let bx = 300; bx < SPLIT_X - 300; bx += 420 + Math.random() * 320) {
+      const bh = 42 + Math.random() * 22;
+      decs.push({ type: 'balloon', x: bx, bandOff: 0.15 + Math.random() * 0.45, w: Math.round(bh * 0.55), h: bh });
+    }
+    for (let cx = 420; cx < SPLIT_X - 300; cx += 800 + Math.random() * 600) {
+      decs.push({ type: 'champagne', x: cx, bandOff: 0.12 + Math.random() * 0.45, w: 50, h: 44 });
+    }
   }
   return decs;
 }
@@ -1733,9 +1985,9 @@ function hitSantaFlyby(state, proj, forcedMode) {
 }
 
 function drawSantaFlyby(charIdx, cam) {
-  // Winter: Santa visits every scene. Outside winter he only visits the forest
-  // and Switzerland. Split scenes only fly while the camera shows the outdoor half.
-  if (!WINTER_MODE && charIdx !== 1 && charIdx !== 4) return;
+  // Santa only flies during the Christmas season (Dec 1-26), in every scene.
+  // Split scenes only fly while the camera shows the outdoor half.
+  if (!XMAS_MODE) return;
   if (isSplitScene(charIdx) && !camOutdoors(cam)) return;
   const now = globalClock; // module-level clock (state is per-character and not in scope here)
   if (!santaFly) {
@@ -1816,6 +2068,28 @@ function drawSantaFlyby(charIdx, cam) {
   }
 }
 
+// --- New Year night sky helpers ---------------------------------------------
+// Deterministic star field and crescent moon for the dark New Year sky. Stars
+// twinkle slowly off the global clock; positions are hash-like so the field is
+// stable frame to frame.
+function drawNightSkyStars(hor) {
+  ctx.fillStyle = '#ffffff';
+  for (let i = 0; i < 46; i++) {
+    const sx = (i * 137.5) % W;
+    const sy = (i * 61.8) % Math.max(40, hor - 30);
+    ctx.globalAlpha = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(globalClock * 0.002 + i * 1.7));
+    ctx.fillRect(sx, sy, 2, 2);
+  }
+  ctx.globalAlpha = 1;
+}
+function drawNightMoon(hor) {
+  const mx = W * 0.85, my = Math.min(H * 0.16, Math.max(30, hor - 60));
+  ctx.fillStyle = '#f5f3ce';
+  ctx.beginPath(); ctx.arc(mx, my, 22, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#0d1533';
+  ctx.beginPath(); ctx.arc(mx + 8, my - 4, 19, 0, Math.PI * 2); ctx.fill();
+}
+
 function drawBackground(charIdx, cam) {
   // Winter split scenes (factory / data centre): outdoor snowy half + indoor half
   if (isSplitScene(charIdx)) { drawSplitBG(charIdx, cam); return; }
@@ -1823,8 +2097,9 @@ function drawBackground(charIdx, cam) {
   const bg = lvl.bgColors;
   // Horizon shifts with the camera; fills are extended so panning never reveals voids
   const hor = groundY() - cam.y;
-  // Sky: rich multi-stop gradient — deep zenith, base tone, warm horizon glow
-  const skyCol = WINTER_MODE ? winterSkyHex(bg.sky) : bg.sky;
+  // Sky: rich multi-stop gradient — deep zenith, base tone, warm horizon glow.
+  // New Year nights get a dark festive sky instead of the pale winter one.
+  const skyCol = NY_MODE ? '#0d1533' : (WINTER_MODE ? winterSkyHex(bg.sky) : bg.sky);
   const grad = ctx.createLinearGradient(0, -240, 0, hor);
   grad.addColorStop(0, tint(skyCol, 0.68));
   grad.addColorStop(0.55, skyCol);
@@ -1832,8 +2107,8 @@ function drawBackground(charIdx, cam) {
   ctx.fillStyle = grad;
   ctx.fillRect(0, -240, W, hor + 240);
   // Warm sun with a soft halo (outdoor scenes): one consistent light source
-  // that the ground shadows below implicitly follow
-  if (charIdx === 0 || charIdx === 1 || charIdx === 2 || charIdx === 4) {
+  // that the ground shadows below implicitly follow. No sun on New Year nights.
+  if (!NY_MODE && (charIdx === 0 || charIdx === 1 || charIdx === 2 || charIdx === 4)) {
     const sunX = W * 0.76, sunY = Math.min(H * 0.14, hor - 80);
     const halo = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, 95);
     halo.addColorStop(0, 'rgba(255,247,205,0.95)');
@@ -1850,6 +2125,12 @@ function drawBackground(charIdx, cam) {
   haze.addColorStop(1, 'rgba(255,255,255,0.14)');
   ctx.fillStyle = haze;
   ctx.fillRect(0, hor - 110, W, 110);
+  // New Year night sky: stars, moon and the world fireworks show
+  if (NY_MODE) {
+    drawNightSkyStars(hor);
+    drawNightMoon(hor);
+    drawWorldFireworks(cam);
+  }
   // Ground: vertical gradient, lighter near the horizon, darker toward the viewer.
   // Winter tints: Attis's bright-green lawn becomes icy grey asphalt so it matches
   // the snowy theme; Pali's forest grass gets a lighter, snow-dusted tone (still
@@ -1902,7 +2183,9 @@ function drawBackground(charIdx, cam) {
 
 function drawCityBG(cam) {
   const hor = groundY() - cam.y;
-  // Drifting clouds (lag behind the camera for vertical parallax)
+  // Drifting clouds (lag behind the camera for vertical parallax); the New
+  // Year night sky stays cloudless so the stars and fireworks read clearly
+  if (!NY_MODE) {
   ctx.fillStyle = 'rgba(255,255,255,0.75)';
   for (let i = 0; i < 6; i++) {
     const cx = ((i * 420 - cam.x * 0.1 - Date.now() * 0.012) % (W + 600) + W + 600) % (W + 600) - 200;
@@ -1911,6 +2194,7 @@ function drawCityBG(cam) {
     ctx.ellipse(cx, cy, 55, 16, 0, 0, Math.PI * 2);
     ctx.ellipse(cx + 38, cy - 9, 36, 13, 0, 0, Math.PI * 2);
     ctx.fill();
+  }
   }
   // Distant buildings silhouette (grounded to the horizon)
   ctx.fillStyle = '#6c7a89';
@@ -2063,29 +2347,37 @@ function drawSplitBG(charIdx, cam) {
 // the outdoor half of a split scene.
 function drawWinterOutdoorBG(charIdx, cam) {
   const hor = groundY() - cam.y;
-  const sky = '#a9c7de';
+  const sky = NY_MODE ? '#0d1533' : '#a9c7de';
   const grad = ctx.createLinearGradient(0, -240, 0, hor);
   grad.addColorStop(0, tint(sky, 0.70));
   grad.addColorStop(0.55, sky);
   grad.addColorStop(1, tint(sky, 1.25));
   ctx.fillStyle = grad;
   ctx.fillRect(0, -240, W, hor + 240);
-  // Pale winter sun with a soft halo
-  const sunX = W * 0.76, sunY = Math.min(H * 0.14, hor - 80);
-  const halo = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, 95);
-  halo.addColorStop(0, 'rgba(255,250,235,0.9)');
-  halo.addColorStop(0.35, 'rgba(255,244,200,0.3)');
-  halo.addColorStop(1, 'rgba(255,244,200,0)');
-  ctx.fillStyle = halo;
-  ctx.fillRect(sunX - 95, sunY - 95, 190, 190);
-  ctx.fillStyle = 'rgba(255,252,240,0.9)';
-  ctx.beginPath(); ctx.arc(sunX, sunY, 12, 0, Math.PI * 2); ctx.fill();
+  if (NY_MODE) {
+    // New Year night: stars and moon instead of the pale winter sun
+    drawNightSkyStars(hor);
+    drawNightMoon(hor);
+  } else {
+    // Pale winter sun with a soft halo
+    const sunX = W * 0.76, sunY = Math.min(H * 0.14, hor - 80);
+    const halo = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, 95);
+    halo.addColorStop(0, 'rgba(255,250,235,0.9)');
+    halo.addColorStop(0.35, 'rgba(255,244,200,0.3)');
+    halo.addColorStop(1, 'rgba(255,244,200,0)');
+    ctx.fillStyle = halo;
+    ctx.fillRect(sunX - 95, sunY - 95, 190, 190);
+    ctx.fillStyle = 'rgba(255,252,240,0.9)';
+    ctx.beginPath(); ctx.arc(sunX, sunY, 12, 0, Math.PI * 2); ctx.fill();
+  }
   // Atmospheric haze just above the horizon
   const haze = ctx.createLinearGradient(0, hor - 110, 0, hor);
   haze.addColorStop(0, 'rgba(255,255,255,0)');
   haze.addColorStop(1, 'rgba(255,255,255,0.18)');
   ctx.fillStyle = haze;
   ctx.fillRect(0, hor - 110, W, 110);
+  // New Year: fireworks over the outdoor half of split scenes
+  if (NY_MODE) drawWorldFireworks(cam);
   // Snow ground
   const sg = ctx.createLinearGradient(0, hor, 0, H + 240);
   sg.addColorStop(0, '#f2f6fa');
@@ -2340,6 +2632,66 @@ function drawBejgliRollD(g, x, y, w, h, csiga) {
   }
 }
 
+// Champagne celebration set: dark-green bottle with gold foil + cream label,
+// two flutes with golden fizz. Anchored at (x, baseY) = bottom-left corner of
+// the set, drawn at scale s (s = 1 gives a ~46px bottle, ~50px total width).
+// Used by the NY 'champagne' decoration and the end-scene party props.
+function drawChampagneSet(g, x, baseY, s) {
+  const bx = x + 9 * s;
+  // Bottle body: shoulders taper into the neck
+  g.fillStyle = '#1e4d2b';
+  g.beginPath();
+  g.moveTo(bx - 7 * s, baseY);
+  g.lineTo(bx - 7 * s, baseY - 30 * s);
+  g.quadraticCurveTo(bx - 7 * s, baseY - 38 * s, bx - 3 * s, baseY - 40 * s);
+  g.lineTo(bx - 3 * s, baseY - 46 * s);
+  g.lineTo(bx + 3 * s, baseY - 46 * s);
+  g.lineTo(bx + 3 * s, baseY - 40 * s);
+  g.quadraticCurveTo(bx + 7 * s, baseY - 38 * s, bx + 7 * s, baseY - 30 * s);
+  g.lineTo(bx + 7 * s, baseY);
+  g.closePath();
+  g.fill();
+  // Gold foil cap
+  g.fillStyle = '#ffd700';
+  g.fillRect(bx - 3.5 * s, baseY - 46 * s, 7 * s, 8 * s);
+  // Cream label with a gold stripe
+  g.fillStyle = '#f5ecd7';
+  g.fillRect(bx - 5.5 * s, baseY - 24 * s, 11 * s, 12 * s);
+  g.fillStyle = '#b8860b';
+  g.fillRect(bx - 4 * s, baseY - 20 * s, 8 * s, 2.5 * s);
+  // Two flutes with golden liquid
+  for (let i = 0; i < 2; i++) {
+    const fx = x + (28 + i * 15) * s;
+    const fh = 22 * s;
+    // Bowl
+    g.fillStyle = 'rgba(255,255,255,0.4)';
+    g.beginPath();
+    g.moveTo(fx - 4 * s, baseY - fh);
+    g.lineTo(fx + 4 * s, baseY - fh);
+    g.lineTo(fx + 1.5 * s, baseY - fh * 0.42);
+    g.lineTo(fx - 1.5 * s, baseY - fh * 0.42);
+    g.closePath();
+    g.fill();
+    // Liquid
+    g.fillStyle = '#f4c430';
+    g.beginPath();
+    g.moveTo(fx - 3.4 * s, baseY - fh * 0.70);
+    g.lineTo(fx + 3.4 * s, baseY - fh * 0.70);
+    g.lineTo(fx + 1.5 * s, baseY - fh * 0.42);
+    g.lineTo(fx - 1.5 * s, baseY - fh * 0.42);
+    g.closePath();
+    g.fill();
+    // Stem + foot
+    g.strokeStyle = 'rgba(255,255,255,0.65)';
+    g.lineWidth = Math.max(1, 1.4 * s);
+    g.beginPath(); g.moveTo(fx, baseY - fh * 0.42); g.lineTo(fx, baseY - 2 * s); g.stroke();
+    g.beginPath(); g.moveTo(fx - 3.5 * s, baseY); g.lineTo(fx + 3.5 * s, baseY); g.stroke();
+    // Fizz sparkle above the rim
+    g.fillStyle = 'rgba(255,235,150,0.9)';
+    g.beginPath(); g.arc(fx + 1 * s, baseY - fh - 3 * s, Math.max(1, 1.2 * s), 0, Math.PI * 2); g.fill();
+  }
+}
+
 function drawDecorations(charIdx, cam) {
   const state = charGameStates[currentChar];
   for (const d of state.decorations) drawDecoration(d, cam);
@@ -2454,6 +2806,39 @@ function drawDecoration(d, cam) {
       // layered gradient tiers, twinkling ornaments, star + a little gift at the base
       drawChristmasTree(ctx, sx + d.w / 2, sy + d.h, d.h, globalClock);
       drawGiftBox(ctx, sx + d.w * 0.72, sy + d.h - 13, 13, 11, '#e94560', '#ffd700');
+    } else if (d.type === 'balloon') {
+      // New Year party balloon: bobbing gently on its string, anchored to the
+      // ground band (the softShadow above already grounds the string end)
+      const bob = Math.sin(globalClock * 0.0012 + d.x * 0.05) * 4;
+      const bcx = sx + d.w / 2;
+      const col = FW_PALETTE[Math.floor(d.x) % FW_PALETTE.length][0];
+      const bodyY = sy + d.h * 0.32 + bob;
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(bcx, sy + d.h);
+      ctx.quadraticCurveTo(bcx + 3, sy + d.h * 0.75 + bob * 0.5, bcx, bodyY + d.h * 0.28);
+      ctx.stroke();
+      // knot
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(bcx - 2.5, bodyY + d.h * 0.30);
+      ctx.lineTo(bcx + 2.5, bodyY + d.h * 0.30);
+      ctx.lineTo(bcx, bodyY + d.h * 0.30 + 4);
+      ctx.closePath();
+      ctx.fill();
+      // body
+      ctx.beginPath();
+      ctx.ellipse(bcx, bodyY, d.w * 0.42, d.h * 0.30, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // highlight
+      ctx.fillStyle = 'rgba(255,255,255,0.5)';
+      ctx.beginPath();
+      ctx.ellipse(bcx - d.w * 0.14, bodyY - d.h * 0.10, d.w * 0.12, d.h * 0.08, -0.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (d.type === 'champagne') {
+      // New Year celebration corner: champagne bottle + two flutes on the ground
+      drawChampagneSet(ctx, sx, sy + d.h, d.h / 46);
     } else if (d.type === 'pine') {
       ctx.fillStyle = d.trunk || '#4a2f00';
       ctx.fillRect(sx + d.w/2 - 4, sy + d.h * 0.62, 8, d.h * 0.38);
@@ -3283,6 +3668,25 @@ const RectangleSkin = {
     g.fillRect(o.x, o.y + pose.bob, o.w, torsoH);
     g.fillStyle = pants;
     g.fillRect(o.x, o.y + pose.bob + torsoH, o.w, o.h - torsoH);
+    // New Year: simple party cone on top of the torso box (no glasses - the
+    // rectangle theme stays a minimal placeholder)
+    if (NY_MODE) {
+      const nySeed = o.nySeed != null ? o.nySeed : 0.5;
+      const cols = NY_HAT_COLS[Math.floor(nySeed * NY_HAT_COLS.length) % NY_HAT_COLS.length];
+      const topY = o.y + pose.bob;
+      const hx = o.x + o.w / 2;
+      g.fillStyle = cols[0];
+      g.beginPath();
+      g.moveTo(hx - o.w * 0.42, topY);
+      g.lineTo(hx, topY - o.h * 0.30);
+      g.lineTo(hx + o.w * 0.42, topY);
+      g.closePath();
+      g.fill();
+      g.fillStyle = '#ffd700';
+      g.beginPath();
+      g.arc(hx, topY - o.h * 0.30, Math.max(2, o.w * 0.09), 0, Math.PI * 2);
+      g.fill();
+    }
   },
 
   drawEnemy(g, o) {
@@ -3497,6 +3901,95 @@ function ctHand(g, x, y, r, color) {
   g.fill();
 }
 
+// --- New Year party gear (drawn by each skin at its own head coordinates) ---
+// Party hat + gold star glasses. The engine passes a stable nySeed per
+// character/enemy (never derived from position) so hat colours never flicker
+// while a character walks. All hooks are gated on NY_MODE.
+const NY_HAT_COLS = [
+  ['#ffd166', '#e17055'], ['#f5f6fa', '#6c5ce7'], ['#00b894', '#ffd166'],
+  ['#e84393', '#ffeaa7'], ['#0984e3', '#f5f6fa'], ['#6c5ce7', '#00cec9']
+];
+// Stable 0..1 seed from a character palette (shirt+skin+pants), so the hat
+// colour is per-character and never changes while walking.
+function nySeedFromPalette(pal) {
+  const s = (pal.shirt || '') + (pal.skin || '') + (pal.pants || '');
+  let h = 7;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 9973;
+  return (h % 1000) / 1000;
+}
+// Tilted striped party cone with a base band. baseY is the brim line; r
+// roughly the head radius.
+function nyPartyHat(g, cx, baseY, r, tilt, seed) {
+  const cols = NY_HAT_COLS[Math.floor(seed * NY_HAT_COLS.length) % NY_HAT_COLS.length];
+  const coneH = r * 1.9;
+  g.save();
+  g.translate(cx, baseY);
+  g.rotate(tilt || 0);
+  g.fillStyle = cols[0];
+  g.beginPath();
+  g.moveTo(-r * 0.85, 0);
+  g.quadraticCurveTo(0, -coneH * 1.12, r * 0.85, 0);
+  g.closePath();
+  g.fill();
+  // diagonal stripes clipped to the cone
+  g.save();
+  g.beginPath();
+  g.moveTo(-r * 0.85, 0);
+  g.quadraticCurveTo(0, -coneH * 1.12, r * 0.85, 0);
+  g.closePath();
+  g.clip();
+  g.fillStyle = cols[1];
+  for (let i = -2; i <= 2; i++) {
+    g.save();
+    g.translate(i * r * 0.62, -coneH * 0.5);
+    g.rotate(-0.55);
+    g.fillRect(-r * 0.17, -coneH, r * 0.34, coneH * 2);
+    g.restore();
+  }
+  g.restore();
+  // base band
+  g.fillStyle = cols[1];
+  g.beginPath();
+  g.ellipse(0, 0, r * 0.95, r * 0.26, 0, 0, Math.PI * 2);
+  g.fill();
+  g.restore();
+}
+// 5-point star path centred on (cx, cy)
+function nyStarPath(g, cx, cy, r) {
+  g.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const ang = -Math.PI / 2 + i * Math.PI / 5;
+    const rad = i % 2 === 0 ? r : r * 0.45;
+    const px = cx + Math.cos(ang) * rad;
+    const py = cy + Math.sin(ang) * rad;
+    if (i === 0) g.moveTo(px, py); else g.lineTo(px, py);
+  }
+  g.closePath();
+}
+// Gold star-shaped glasses: two translucent star lenses + bridge + temple arm
+function nyStarGlasses(g, cx, eyeY, r, facing) {
+  const f = (facing || 1) >= 0 ? 1 : -1;
+  const dx = r * 0.36, lr = r * 0.34, ex = f * r * 0.08;
+  g.save();
+  g.strokeStyle = '#ffd700';
+  g.lineWidth = Math.max(1.2, r * 0.09);
+  g.fillStyle = 'rgba(255,209,102,0.16)';
+  for (const s of [-1, 1]) {
+    nyStarPath(g, cx + s * dx + ex, eyeY, lr);
+    g.fill();
+    g.stroke();
+  }
+  g.beginPath();
+  g.moveTo(cx - dx + lr * 0.85 + ex, eyeY);
+  g.lineTo(cx + dx - lr * 0.85 + ex, eyeY);
+  g.stroke();
+  g.beginPath();
+  g.moveTo(cx + f * (dx + lr * 0.85) + ex, eyeY);
+  g.lineTo(cx + f * (dx + lr * 1.45) + ex, eyeY + lr * 0.35);
+  g.stroke();
+  g.restore();
+}
+
 // Simple face: eyes (offset toward facing), brows, smile
 function ctFace(g, cx, cy, hr, facing, woman) {
   const ex = facing * hr * 0.22;
@@ -3625,12 +4118,20 @@ function ctDrawMan(g, o, opts) {
 
   ctFace(g, cx, headY, headR, facing, false);
 
-  if (opts.glasses) {
+  if (opts.glasses && !NY_MODE) {
     g.strokeStyle = '#2d3436'; g.lineWidth = 1.2;
     const ex = facing * headR * 0.22;
     g.beginPath(); g.arc(cx - headR * 0.34 + ex, headY - headR * 0.12, headR * 0.26, 0, Math.PI * 2); g.stroke();
     g.beginPath(); g.arc(cx + headR * 0.34 + ex, headY - headR * 0.12, headR * 0.26, 0, Math.PI * 2); g.stroke();
     g.beginPath(); g.moveTo(cx - headR * 0.08 + ex, headY - headR * 0.12); g.lineTo(cx + headR * 0.08 + ex, headY - headR * 0.12); g.stroke();
+  }
+
+  // New Year: party hat (perched on the hard hat when worn) + star glasses
+  if (NY_MODE) {
+    const nySeed = opts.nySeed != null ? opts.nySeed : 0.5;
+    const hatBase = opts.hat ? headY - headR * 1.30 : headY - headR * 0.62;
+    nyPartyHat(g, cx, hatBase, headR * 0.9, 0.10 * (nySeed > 0.5 ? 1 : -1), nySeed);
+    nyStarGlasses(g, cx, headY - headR * 0.12, headR, facing);
   }
 
   g.restore();
@@ -3768,6 +4269,14 @@ function ctDrawWoman(g, o, opts) {
 
   ctFace(g, cx, headY, headR, facing, true);
 
+  // New Year: party hat (perched on the bun when that style) + star glasses
+  if (NY_MODE) {
+    const nySeed = opts.nySeed != null ? opts.nySeed : 0.5;
+    const hatBase = opts.hairStyle === 'bun' ? headY - headR * 1.55 : headY - headR * 0.66;
+    nyPartyHat(g, cx, hatBase, headR * 0.85, 0.10 * (nySeed > 0.5 ? 1 : -1), nySeed);
+    nyStarGlasses(g, cx, headY - headR * 0.12, headR, facing);
+  }
+
   g.restore();
 }
 
@@ -3814,6 +4323,8 @@ const CartoonSkin = {
   drawCharacter(g, o) {
     const pose = this.animateMovement(o);
     const pal = o.palette || {};
+    // Stable per-character hat seed (palette hash), overridable via o.nySeed
+    const nySeed = o.nySeed != null ? o.nySeed : nySeedFromPalette(pal);
     if (o.build === 'female') {
       // Pub women etc.: dress colour doubles as bikini top/bottom colours
       this.drawWomanBody(g, o, pose, {
@@ -3823,7 +4334,7 @@ const CartoonSkin = {
         hairStyle: (o.hairLen || 0) > 8 ? 'long' : 'bob',
         top: pal.shirt || pal.skin || '#e94560',
         bottom: pal.pants || pal.shirt || '#e94560',
-        facing: o.facing, moving: o.moving, time: o.time
+        facing: o.facing, moving: o.moving, time: o.time, nySeed: nySeed
       });
     } else {
       this.drawManBody(g, o, pose, {
@@ -3832,7 +4343,7 @@ const CartoonSkin = {
         shirt: pal.shirt || pal.skin || '#3498db',
         pants: pal.pants || '#2c3e50',
         hair: pal.hair || '#2b1d12',
-        facing: o.facing, moving: o.moving, running: o.running, time: o.time
+        facing: o.facing, moving: o.moving, running: o.running, time: o.time, nySeed: nySeed
       });
     }
   },
@@ -3853,7 +4364,7 @@ const CartoonSkin = {
         pose: pose, skin: CT_SKIN_TONES[Math.floor(seed * 9) % CT_SKIN_TONES.length],
         shirt: shirt, pants: '#2c3e50',
         hair: CT_HAIR_COLORS[Math.floor(seed * 7 + 2) % CT_HAIR_COLORS.length],
-        facing: 1, moving: true, bag: true, time: o.time
+        facing: 1, moving: true, bag: true, time: o.time, nySeed: seed
       });
     } else if (type === 'ant') {
       softShadow(g, sx + w / 2, sy + h, w * 0.45, 0.2);
@@ -3917,13 +4428,13 @@ const CartoonSkin = {
         hairStyle: o.isBoss ? 'long'
                             : CT_HAIR_STYLES[Math.floor(seed * 5) % CT_HAIR_STYLES.length],
         top: top, bottom: bottom, isBoss: !!o.isBoss,
-        facing: 1, moving: true, time: o.time
+        facing: 1, moving: true, time: o.time, nySeed: seed
       });
     } else if (type === 'worker') {
       ctDrawMan(g, { x: sx, y: sy, w, h }, {
         pose: pose, skin: CT_SKIN_TONES[Math.floor(seed * 9) % CT_SKIN_TONES.length],
         shirt: '#0984e3', pants: '#2d3436',
-        hair: '#2b1d12', facing: 1, moving: true, hat: true, time: o.time
+        hair: '#2b1d12', facing: 1, moving: true, hat: true, time: o.time, nySeed: seed
       });
     } else if (type === 'flying') {
       // Flying Toblerone or whiskey bottle with bob + fast wing flap
@@ -4058,6 +4569,15 @@ function vsHumanoid(g, x, y, w, h, colors, o) {
     g.arc(cx, y + h * 0.13, w * 0.26, Math.PI * 1.05, Math.PI * 1.95);
     g.fill();
   }
+  // New Year: party hat + star glasses (this skin has no eyes, so the gold
+  // stars read as festive glasses on their own)
+  if (NY_MODE) {
+    const nySeed = o.nySeed != null ? o.nySeed : 0.5;
+    const headR = w * 0.24;
+    const hatBase = colors.hat ? y + h * 0.12 - w * 0.26 : y + h * 0.16 - headR * 0.95;
+    nyPartyHat(g, cx, hatBase, headR * 0.8, 0.10 * (nySeed > 0.5 ? 1 : -1), nySeed);
+    nyStarGlasses(g, cx, y + h * 0.16 - headR * 0.10, headR, o.facing || 1);
+  }
 }
 
 // Vector woman (bikini enemies / pub women): skin limbs, two-piece bikini,
@@ -4101,6 +4621,13 @@ function vsWoman(g, x, y, w, h, o) {
     g.beginPath();
     g.arc(cx, y + h * 0.13, w * 0.26, Math.PI * 0.9, Math.PI * 2.1);
     g.fill();
+  }
+  // New Year: party hat sitting on the hair + star glasses
+  if (NY_MODE) {
+    const nySeed = o.nySeed != null ? o.nySeed : 0.5;
+    const headR = w * 0.22;
+    nyPartyHat(g, cx, y + h * 0.15 - headR * 0.95, headR * 0.8, 0.10 * (nySeed > 0.5 ? 1 : -1), nySeed);
+    nyStarGlasses(g, cx, y + h * 0.15 - headR * 0.10, headR, o.facing || 1);
   }
 }
 
@@ -4217,6 +4744,7 @@ const VectorSkin = {
   drawCharacter(g, o) {
     const pose = this.animateMovement(o);
     const pal = o.palette || {};
+    const nySeed = o.nySeed != null ? o.nySeed : nySeedFromPalette(pal);
     if (o.build === 'female') {
       // Pub women etc.: dress colour doubles as bikini top/bottom colours
       vsWoman(g, o.x, o.y, o.w, o.h, {
@@ -4225,7 +4753,7 @@ const VectorSkin = {
         top: pal.shirt || pal.skin || '#e94560',
         bottom: pal.pants || pal.shirt || '#e94560',
         walkPhase: o.walkPhase || 0,
-        moving: !!o.moving
+        moving: !!o.moving, nySeed: nySeed
       });
     } else {
       vsHumanoid(g, o.x, o.y, o.w, o.h, {
@@ -4235,7 +4763,7 @@ const VectorSkin = {
         arms: pal.shirt || pal.skin || '#3498db',
         hair: pal.hair || null,
         hat: o.hat || null
-      }, { walkPhase: o.walkPhase || 0, moving: !!o.moving, running: !!o.running, facing: o.facing || 1 });
+      }, { walkPhase: o.walkPhase || 0, moving: !!o.moving, running: !!o.running, facing: o.facing || 1, nySeed: nySeed });
     }
   },
 
@@ -4250,7 +4778,7 @@ const VectorSkin = {
         legs: '#2f3a52', skin: VEC_SKIN,
         arms: VEC_SHIRT_COLS[Math.floor(seed * 6) % VEC_SHIRT_COLS.length],
         hair: '#4a3524'
-      }, { walkPhase: o.walkPhase || 0, moving: true, facing: 1 });
+      }, { walkPhase: o.walkPhase || 0, moving: true, facing: 1, nySeed: seed });
     } else if (type === 'ant') {
       vsAnt(g, sx, sy, w, h, '#5b3a1e', o.facing || 1, o.walkPhase || 0);
     } else if (type === 'bikini') {
@@ -4261,7 +4789,7 @@ const VectorSkin = {
         top: VEC_BIK_COLS[Math.floor(seed * 6) % VEC_BIK_COLS.length],
         bottom: VEC_BIK_COLS[Math.floor(seed * 6 + 3) % VEC_BIK_COLS.length],
         isBoss: !!o.isBoss,
-        walkPhase: o.walkPhase || 0, moving: true
+        walkPhase: o.walkPhase || 0, moving: true, nySeed: seed
       });
     } else if (type === 'worker') {
       vsHumanoid(g, sx, sy, w, h, {
@@ -4269,7 +4797,7 @@ const VectorSkin = {
         legs: '#2f3a52', skin: VEC_SKIN,
         arms: VEC_SHIRT_COLS[Math.floor(seed * 6 + 2) % VEC_SHIRT_COLS.length],
         hat: '#f2c14e'
-      }, { walkPhase: o.walkPhase || 0, moving: true, facing: 1 });
+      }, { walkPhase: o.walkPhase || 0, moving: true, facing: 1, nySeed: seed });
     } else if (type === 'flying') {
       if (seed < 0.5) {
         vsChocolateBar(g, sx, sy, w, h, 'TOBLERONE');
@@ -4286,7 +4814,7 @@ const VectorSkin = {
           legs: '#2d3436', skin: VEC_SKIN,
           arms: '#dfe6e9',
           hair: VEC_HAIR_COLS[Math.floor(seed * 7 + 5) % VEC_HAIR_COLS.length]
-        }, { walkPhase: o.walkPhase || 0, moving: true, facing: 1 });
+        }, { walkPhase: o.walkPhase || 0, moving: true, facing: 1, nySeed: seed });
       }
     }
   },
@@ -4352,17 +4880,20 @@ function drawWinterGear(sx, sy, w, h, o) {
   // anchors to the box top and reads correctly on all three themes
   const headTop = sy + h * 0.01;
   const headR = Math.max(w * 0.26, h * 0.10);
-  // Beanie: dome + lighter brim band + white pompom
-  ctx.fillStyle = hatCol;
-  ctx.beginPath();
-  ctx.arc(cx, headTop + h * 0.095, headR, Math.PI, 0);
-  ctx.fill();
-  ctx.fillStyle = tint(hatCol, 1.3);
-  rr(cx - headR, headTop + h * 0.062, headR * 2, h * 0.038, 3);
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.arc(cx, headTop + h * 0.012, Math.max(2.5, w * 0.07), 0, Math.PI * 2);
-  ctx.fill();
+  // Beanie: dome + lighter brim band + white pompom. Skipped during New Year:
+  // the skins draw a party hat instead, so the two never stack.
+  if (!NY_MODE) {
+    ctx.fillStyle = hatCol;
+    ctx.beginPath();
+    ctx.arc(cx, headTop + h * 0.095, headR, Math.PI, 0);
+    ctx.fill();
+    ctx.fillStyle = tint(hatCol, 1.3);
+    rr(cx - headR, headTop + h * 0.062, headR * 2, h * 0.038, 3);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(cx, headTop + h * 0.012, Math.max(2.5, w * 0.07), 0, Math.PI * 2);
+    ctx.fill();
+  }
   if (o.coat && !female) {
     // Winter coat: flared body, sleeves down to the mittens, zipper + buttons
     const coatCol = WINTER_COAT_COLS[(seed + 4) % WINTER_COAT_COLS.length];
@@ -6994,17 +7525,20 @@ function setupInput() {
       }
     }
     // Secret cheats on the intro screen: typing "end" jumps to the end
-    // sequence; typing "winter" toggles the winter theme on/off for testing.
+    // sequence; "winter" cycles the seasons for testing (none -> christmas ->
+    // newyear -> winter), and "xmas" / "ny" / "none" force one directly. All
+    // go through refreshSeason so decorations, UI and fireworks stay in sync.
     if (gameState === 'intro' && e.key && e.key.length === 1) {
       cheatBuffer = (cheatBuffer + e.key.toLowerCase()).slice(-6);
       if (cheatBuffer === 'end') { cheatBuffer = ''; startEndGame(); }
       else if (cheatBuffer === 'winter') {
         cheatBuffer = '';
-        WINTER_MODE = !WINTER_MODE;
-        recalcLevels(); // regenerate decorations for the newly selected theme
-        updateWinterUI(); // snow caps on/off; the menu snow overlay restarts itself
-        updateWeaponBtn(); // swap-weapon button appears/disappears with the theme
+        const cycle = ['none', 'christmas', 'newyear', 'winter'];
+        refreshSeason(cycle[(cycle.indexOf(SEASON) + 1) % cycle.length]);
       }
+      else if (cheatBuffer === 'xmas') { cheatBuffer = ''; refreshSeason('christmas'); }
+      else if (cheatBuffer === 'ny') { cheatBuffer = ''; refreshSeason('newyear'); }
+      else if (cheatBuffer === 'none') { cheatBuffer = ''; refreshSeason('none'); }
     }
     e.preventDefault();
   });
@@ -7341,10 +7875,21 @@ function forceAdrianoStrike(state) {
 }
 
 function gameLoop(time) {
-  const dt = Math.min(time - lastTime, 50);
+  // Clamp dt to [0, 50]: rAF timestamps are monotonic in real browsers, but a
+  // test harness can feed smaller/synthetic timestamps, which would otherwise
+  // drive globalClock deeply negative and break every time-based spawn.
+  const dt = Math.min(Math.max(time - lastTime, 0), 50);
   lastTime = time;
   globalClock += dt;
   updateMenuSnow(dt); // menu snowfall overlay (self-gating: winter + menu screens only)
+  // The real date can cross a season boundary while the game runs (midnight on
+  // Dec 26/27 or Jan 1): re-check every few seconds and refresh if it changed.
+  seasonCheckAt -= dt;
+  if (seasonCheckAt <= 0) {
+    seasonCheckAt = 5000;
+    const s = computeSeason(new Date());
+    if (s !== SEASON) refreshSeason(s);
+  }
 
   if (gameState === 'bonusminigame') {
     const mg = activeMiniGame;
@@ -7390,6 +7935,7 @@ function gameLoop(time) {
     updateCamera(state);
     updateDodgeHud(state);
     spawnAmbient(state);
+    updateWorldFireworks(state.camera);
     updateParticles(dt);
     render(time);
     drawSkinToast();
@@ -8367,7 +8913,23 @@ function startEndGame() {
   document.getElementById('endgame-screen').classList.add('active');
   const rb = document.getElementById('restart-btn');
   if (rb) rb.classList.add('hidden');
+  endFw.rockets = []; endFw.bursts = []; endFw.nextAt = 0;
   endState = { start: Date.now(), phase: 'exterior', exteriorDur: 5 * 900 + 3200 + 1400 };
+}
+
+// New Year end-scene fireworks: shared by the exterior and the outdoor party
+// phases (screen coordinates, no camera). Rockets launch from street level.
+const endFw = { rockets: [], bursts: [], nextAt: 0 };
+function updateEndFireworks(now) {
+  if (!NY_MODE) return;
+  if (endFw.nextAt <= 0) endFw.nextAt = now + 600 + Math.random() * 1200;
+  if (now >= endFw.nextAt && endFw.rockets.length < 2) {
+    endFw.nextAt = now + 1100 + Math.random() * 1700;
+    const streetY = H * 0.78;
+    fwSpawnRocket(endFw.rockets, now, 30 + Math.random() * (W - 60), streetY - 4,
+      H * (0.06 + Math.random() * 0.22), (Math.random() - 0.5) * 40);
+  }
+  fwStep(endFw.rockets, endFw.bursts, now);
 }
 
 function renderEndgame(time) {
@@ -8378,8 +8940,16 @@ function renderEndgame(time) {
     const rb = document.getElementById('restart-btn');
     if (rb) rb.classList.remove('hidden');
   }
+  // New Year: after a short toast inside the pub, the party moves outside
+  // under the fireworks (the big BÚÉK! scene).
+  if (endState.phase === 'interior' && NY_MODE && elapsed > endState.exteriorDur + 5000) {
+    endState.phase = 'outside';
+    endState.outsideStart = elapsed;
+  }
+  if (NY_MODE) updateEndFireworks(globalClock);
   if (endState.phase === 'exterior') renderPubExterior(time, elapsed);
-  else renderPubInterior(time, elapsed - endState.exteriorDur);
+  else if (endState.phase === 'interior') renderPubInterior(time, elapsed - endState.exteriorDur);
+  else renderPubOutsideParty(time, elapsed - endState.outsideStart);
 }
 
 function renderPubExterior(time, elapsed) {
@@ -8401,6 +8971,8 @@ function renderPubExterior(time, elapsed) {
     ctx.fillRect(sx, sy, 2, 2);
   }
   ctx.globalAlpha = 1;
+  // New Year: fireworks over the pub street
+  if (NY_MODE) fwDraw(ctx, endFw.rockets, endFw.bursts, globalClock, 0, 0);
 
   // Winter: gentle snowfall over the pub street (deterministic flakes driven
   // by the global clock, so the end scene stays stable under headless stepping)
@@ -8664,6 +9236,9 @@ function renderPubInterior(time, elapsedIn) {
   ctx.fillRect(0, H * 0.74, W, H * 0.26);
 
   // --- Christmas event timeline: the rumbling gift box -----------------------
+  // Christmas season only: in the winter and New Year seasons the tree, the
+  // gifts and the Santa-costume surprise are skipped entirely.
+  const showXmas = XMAS_MODE;
   const xmas = endState.xmas || (endState.xmas = { rumbleSfx: false, arriveSfx: false, popSfx: false });
   const treeX = W * 0.60;
   const treeBaseY = H * 0.755;
@@ -8673,16 +9248,16 @@ function renderPubInterior(time, elapsedIn) {
   // Stops on the floor in front of the table, near the seated characters
   const boxFinalX = Math.max(10, W * 0.40 - boxW / 2);
   const boxFinalY = H * 0.865 - boxH;
-  const lookOn = elapsedIn >= XMAS_T.RUMBLE && elapsedIn < XMAS_T.POP + 2200;
+  const lookOn = showXmas && elapsedIn >= XMAS_T.RUMBLE && elapsedIn < XMAS_T.POP + 2200;
 
   let boxX = boxHomeX, boxY = boxHomeY, boxRot = 0;
-  const opened = elapsedIn >= XMAS_T.POP;
-  if (elapsedIn >= XMAS_T.RUMBLE && elapsedIn < XMAS_T.MOVE) {
+  const opened = showXmas && elapsedIn >= XMAS_T.POP;
+  if (showXmas && elapsedIn >= XMAS_T.RUMBLE && elapsedIn < XMAS_T.MOVE) {
     const k = (elapsedIn - XMAS_T.RUMBLE) / (XMAS_T.MOVE - XMAS_T.RUMBLE);
     boxX += Math.sin(time * 0.045) * 3.5 * k;
     boxRot = Math.sin(time * 0.05) * 0.07 * k;
     if (!xmas.rumbleSfx) { xmas.rumbleSfx = true; playSfx('boss_rumble', 0.45); }
-  } else if (elapsedIn >= XMAS_T.MOVE && elapsedIn < XMAS_T.ARRIVE) {
+  } else if (showXmas && elapsedIn >= XMAS_T.MOVE && elapsedIn < XMAS_T.ARRIVE) {
     const k = (elapsedIn - XMAS_T.MOVE) / (XMAS_T.ARRIVE - XMAS_T.MOVE);
     const e = k * k * (3 - 2 * k); // smoothstep
     boxX = boxHomeX + (boxFinalX - boxHomeX) * e;
@@ -8694,12 +9269,15 @@ function renderPubInterior(time, elapsedIn) {
     boxY = boxFinalY;
   }
 
-  // Christmas tree + quiet gifts in the background (behind everyone)
+  // Christmas tree + quiet gifts in the background (behind everyone;
+  // Christmas season only)
+  if (showXmas) {
   softShadow(ctx, treeX, treeBaseY + 3, 46, 0.3);
   drawChristmasTree(ctx, treeX, treeBaseY, H * 0.34, time);
   drawGiftBox(ctx, treeX - 66, treeBaseY - 24, 30, 24, '#0984e3', '#ffd700');
   drawGiftBox(ctx, treeX + 42, treeBaseY - 20, 26, 20, '#6c5ce7', '#ffffff');
   drawGiftBox(ctx, treeX + 10, treeBaseY - 15, 20, 15, '#00b894', '#e94560');
+  }
 
   // --- Crowd: dancers on the left, bar crew and patrons on the right --------
   // Disco ball swaying gently above the dance floor
@@ -8850,7 +9428,9 @@ function renderPubInterior(time, elapsedIn) {
 
   // --- The special gift box: rumbling at the tree, rocking over to the table,
   // then popping open with a woman in a Santa costume jumping out ------------
-  // (drawn in the foreground, after the table, so the journey reads clearly)
+  // (drawn in the foreground, after the table, so the journey reads clearly;
+  // Christmas season only)
+  if (showXmas) {
   softShadow(ctx, boxX + boxW / 2, boxY + boxH + 3, boxW * 0.55, 0.32);
   ctx.save();
   ctx.translate(boxX + boxW / 2, boxY + boxH);
@@ -8902,8 +9482,11 @@ function renderPubInterior(time, elapsedIn) {
       drawEndBubble(ctx, wxC, wyBottom - wH - 14, 'Merry Christmas!', Math.min(aIn, aOut));
     }
   }
+  }
 
-  // Congratulations message
+  // Congratulations message (New Year moves the celebration to the outdoor
+  // party scene, which carries its own BÚÉK! message instead)
+  if (!NY_MODE) {
   const pulse = 0.85 + 0.15 * Math.sin(time * 0.003);
   ctx.globalAlpha = pulse;
   ctx.fillStyle = '#e94560';
@@ -8914,6 +9497,191 @@ function renderPubInterior(time, elapsedIn) {
   ctx.fillStyle = 'rgba(255,255,255,0.7)';
   ctx.font = '15px Arial';
   ctx.fillText('The six friends celebrate over Jägermeister at the Trabant pub.', W / 2, H * 0.16 + 30);
+  }
+}
+
+// --- New Year outdoor party (end scene, final phase) -------------------------
+// The six friends step back outside with their drinks, the party continues on
+// the street under the fireworks, and a big golden BÚÉK! pulses above them.
+function renderPubOutsideParty(time, elapsedOut) {
+  const streetY = H * 0.78;
+
+  // Night sky with twinkling stars and a crescent moon
+  const sky = ctx.createLinearGradient(0, 0, 0, streetY);
+  sky.addColorStop(0, '#0d1533');
+  sky.addColorStop(1, '#1a2547');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, streetY);
+
+  ctx.fillStyle = '#fff';
+  for (let i = 0; i < 42; i++) {
+    const sx = (i * 137.5) % W;
+    const sy = (i * 61.8) % (streetY * 0.7);
+    ctx.globalAlpha = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(time * 0.002 + i));
+    ctx.fillRect(sx, sy, 2, 2);
+  }
+  ctx.globalAlpha = 1;
+
+  ctx.fillStyle = '#f5f3ce';
+  ctx.beginPath(); ctx.arc(W * 0.86, H * 0.16, 24, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#0d1533';
+  ctx.beginPath(); ctx.arc(W * 0.86 + 9, H * 0.16 - 4, 21, 0, Math.PI * 2); ctx.fill();
+
+  // Fireworks lighting up the New Year sky
+  fwDraw(ctx, endFw.rockets, endFw.bursts, globalClock, 0, 0);
+
+  // Winter: gentle snowfall over the street
+  if (WINTER_MODE) {
+    ctx.fillStyle = '#fff';
+    for (let i = 0; i < 36; i++) {
+      const fx = (i * 173.3 + Math.sin(globalClock * 0.0004 + i * 1.7) * 34 + W) % W;
+      const fy = (i * 97.7 + globalClock * (0.02 + (i % 5) * 0.006)) % streetY;
+      ctx.globalAlpha = 0.4 + 0.5 * ((i % 4) / 3);
+      ctx.fillRect(fx, fy, 2.5, 2.5);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Street
+  ctx.fillStyle = '#2d2d3a';
+  ctx.fillRect(0, streetY, W, H - streetY);
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.fillRect(0, streetY, W, 3);
+
+  // The Trabant pub behind the party (same recipe as the exterior scene)
+  const px = W * 0.72;
+  const bw = Math.min(340, W * 0.42);
+  const bx = px - bw / 2;
+  const bTop = streetY - Math.min(250, H * 0.42);
+  const bBottom = streetY + 30;
+
+  const glow = ctx.createRadialGradient(px, streetY - 60, 20, px, streetY - 60, bw);
+  glow.addColorStop(0, 'rgba(255,200,80,0.20)');
+  glow.addColorStop(1, 'rgba(255,200,80,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(bx - bw / 2, bTop - 40, bw * 2, (bBottom - bTop) + 80);
+
+  ctx.fillStyle = '#8B4513';
+  rr(bx, bTop, bw, bBottom - bTop, 8);
+  ctx.fillStyle = '#5c2d0e';
+  ctx.beginPath();
+  ctx.moveTo(bx - 14, bTop);
+  ctx.lineTo(px, bTop - 34);
+  ctx.lineTo(bx + bw + 14, bTop);
+  ctx.closePath();
+  ctx.fill();
+  if (WINTER_MODE) {
+    ctx.strokeStyle = '#f4f8fb';
+    ctx.lineWidth = 7;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(bx - 10, bTop - 2);
+    ctx.lineTo(px, bTop - 33);
+    ctx.lineTo(bx + bw + 10, bTop - 2);
+    ctx.stroke();
+  }
+
+  const signW = Math.min(200, bw - 40);
+  ctx.fillStyle = '#e94560';
+  rr(px - signW / 2, bTop + 16, signW, 34, 6);
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 20px Arial';
+  ctx.textAlign = 'center';
+  ctx.fillText('TRABANT', px, bTop + 40);
+
+  const winY = bTop + 66;
+  const winGlow = 0.65 + 0.35 * Math.sin(time * 0.003);
+  ctx.fillStyle = `rgba(255,215,0,${winGlow.toFixed(3)})`;
+  rr(bx + 24, winY, 54, 44, 5);
+  rr(bx + bw - 78, winY, 54, 44, 5);
+  const dw = 64, dx = px - dw / 2, dTop = streetY - 92;
+  ctx.fillStyle = '#5c2d0e';
+  rr(dx, dTop, dw, bBottom - dTop, 6);
+
+  // The six friends step outside with their drinks, one by one, then toast
+  const partyXs = [0.06, 0.14, 0.22, 0.30, 0.38, 0.46];
+  CHARACTERS.forEach((c, i) => {
+    const delay = i * 300;
+    const t = elapsedOut - delay;
+    if (t < 0) return;
+    const chH = 78, chW = 45;
+    const targetX = W * partyXs[i];
+    const walkDur = 1600;
+    const prog = Math.min(1, t / walkDur);
+    const x = px + (targetX - px) * prog;
+    const moving = prog < 1;
+    const sway = moving ? 0 : Math.sin(time * 0.003 + i * 1.4) * 3;
+    const cy = streetY - chH;
+    softShadow(ctx, x + chW / 2 + sway, streetY + 3, chW * 0.4, 0.28);
+    drawCharBody(x + sway, cy, chW, chH, c, {
+      walkPhase: moving ? t * 0.012 : 0, moving,
+      facing: moving ? -1 : (i % 2 === 0 ? 1 : -1),
+      time: time, coat: true
+    });
+    if (!moving) {
+      if (NY_MODE) {
+        // A champagne flute while toasting
+        ctx.fillStyle = 'rgba(255,255,255,0.5)';
+        rr(x + chW - 6, cy + chH * 0.42, 6, 9, 2);
+        ctx.fillStyle = '#ffd166';
+        rr(x + chW - 5, cy + chH * 0.42 + 3, 4, 5, 1);
+      } else {
+        // A little drink in hand while toasting
+        ctx.fillStyle = 'rgba(200,230,200,0.5)';
+        rr(x + chW - 6, cy + chH * 0.44, 7, 10, 2);
+        ctx.fillStyle = '#7a9b2e';
+        rr(x + chW - 5, cy + chH * 0.44 + 4, 5, 5, 2);
+      }
+    }
+  });
+
+  // Two dancers joining the party
+  const partyDancers = [
+    { x: 0.03, build: 'female', top: '#e84393', hair: '#2b1d12', hairLen: 12, skin: '#f5cba7', phase: 0.7 },
+    { x: 0.52, build: 'male', shirt: '#00b894', pants: '#2d3436', hair: '#111111', skin: '#8d5524', phase: 2.9 }
+  ];
+  partyDancers.forEach(d => {
+    const bounce = Math.abs(Math.sin(time * 0.0045 + d.phase)) * 6;
+    const sway = Math.sin(time * 0.0028 + d.phase) * 6;
+    const dh = 64;
+    const dy = streetY - dh - bounce;
+    softShadow(ctx, W * d.x + sway + 18, streetY + 3, 16, 0.25);
+    const pal = d.build === 'female'
+      ? { skin: d.skin, shirt: d.top, pants: d.top, hair: d.hair }
+      : { skin: d.skin, shirt: d.shirt, pants: d.pants, hair: d.hair };
+    drawCharBody(W * d.x + sway, dy, 36, dh, pal, {
+      walkPhase: time * 0.009 + d.phase, moving: true,
+      facing: Math.sin(time * 0.0012 + d.phase) > 0 ? 1 : -1,
+      time: time, build: d.build, hairLen: d.hairLen || 0
+    });
+  });
+
+  // A little party table with a champagne set, between the dancers and the pub
+  const tabX = W * 0.585, tabY = streetY;
+  softShadow(ctx, tabX + 28, tabY + 2, 30, 0.22);
+  ctx.fillStyle = '#5d3a1f';
+  rr(tabX - 4, tabY - 34, 64, 8, 3);
+  ctx.fillRect(tabX + 24, tabY - 26, 8, 26);
+  drawChampagneSet(ctx, tabX, tabY - 34, 0.72);
+
+  // Big golden BÚÉK! with glow and pulse
+  const pulse = 0.85 + 0.15 * Math.sin(time * 0.0035);
+  ctx.save();
+  ctx.globalAlpha = pulse;
+  ctx.textAlign = 'center';
+  ctx.font = `bold ${Math.min(72, W * 0.10)}px Arial`;
+  ctx.shadowColor = 'rgba(255,215,0,0.8)';
+  ctx.shadowBlur = 24;
+  ctx.fillStyle = '#ffd700';
+  ctx.fillText('BÚÉK!', W / 2, H * 0.20);
+  ctx.restore();
+  ctx.fillStyle = '#e94560';
+  ctx.font = `bold ${Math.min(30, W * 0.04)}px Arial`;
+  ctx.textAlign = 'center';
+  ctx.fillText('Congratulations! You completed the game!', W / 2, H * 0.28);
+  ctx.fillStyle = 'rgba(255,255,255,0.7)';
+  ctx.font = '15px Arial';
+  ctx.fillText('The party continues outside — fireworks light up the New Year sky.', W / 2, H * 0.28 + 28);
 }
 
 // --- Difficulty screen previews ---
@@ -9258,17 +10026,27 @@ function recalcLevels() {
   if (WINTER_MODE) {
     // Split scenes: snowy outdoor half + indoor half. The indoor half keeps
     // only the items at/after the boundary (no snow decorations indoors),
-    // plus a Christmas tree or two inside.
-    const indoorXmas = [];
-    for (let cx = SPLIT_X + 300; cx < 4700; cx += 700 + Math.random() * 500) {
-      const th = 56 + Math.random() * 26;
-      indoorXmas.push({ type: 'xmastree', x: cx, w: Math.round(th * 0.62), h: th,
-                       bandOff: 0.1 + Math.random() * 0.5 });
+    // plus indoor festive decoration for the season: Christmas trees during
+    // the Christmas season, party balloons for New Year.
+    const indoorFestive = [];
+    if (XMAS_MODE) {
+      for (let cx = SPLIT_X + 300; cx < 4700; cx += 700 + Math.random() * 500) {
+        const th = 56 + Math.random() * 26;
+        indoorFestive.push({ type: 'xmastree', x: cx, w: Math.round(th * 0.62), h: th,
+                             bandOff: 0.1 + Math.random() * 0.5 });
+      }
+    }
+    if (NY_MODE) {
+      for (let cx = SPLIT_X + 300; cx < 4700; cx += 640 + Math.random() * 460) {
+        const bh = 44 + Math.random() * 24;
+        indoorFestive.push({ type: 'balloon', x: cx, w: Math.round(bh * 0.55), h: bh,
+                             bandOff: 0.1 + Math.random() * 0.55 });
+      }
     }
     LEVELS[3].decorations = generateWinterOutdoorDecorations()
-      .concat(generateFactoryDecorations().filter(d => d.x >= SPLIT_X + 80), indoorXmas);
+      .concat(generateFactoryDecorations().filter(d => d.x >= SPLIT_X + 80), indoorFestive);
     LEVELS[5].decorations = generateWinterOutdoorDecorations()
-      .concat(generateServerDecorations().filter(d => d.x >= SPLIT_X + 80), indoorXmas);
+      .concat(generateServerDecorations().filter(d => d.x >= SPLIT_X + 80), indoorFestive);
   }
   for (let i = 0; i < 6; i++) {
     LEVELS[i].target = { x: 4600, y: gy - targetDefs[i].h, w: targetDefs[i].w, h: targetDefs[i].h };

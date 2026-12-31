@@ -332,6 +332,31 @@ body.winter-ui #difficulty-screen h2::after {
   filter: drop-shadow(0 2px 3px rgba(0,0,0,0.35));
 }
 
+/* --- New Year menu UI ------------------------------------------------------
+   A golden "Happy New Year!" banner pulses above the intro buttons while the
+   title and buttons get a warm gold glow. Gated by the body.ny-ui class that
+   game.js toggles from NY_MODE; the banner element is shown/hidden together
+   with the class. */
+body.ny-ui #intro-screen .game-title,
+body.ny-ui #intro-screen .btn-primary {
+  text-shadow: 0 0 18px rgba(255, 215, 0, 0.55);
+}
+
+.ny-banner {
+  margin: 4px 0 10px;
+  color: #ffd700;
+  font-weight: bold;
+  font-size: 18px;
+  letter-spacing: 1px;
+  text-shadow: 0 0 12px rgba(255, 215, 0, 0.7), 0 2px 4px rgba(0, 0, 0, 0.5);
+  animation: ny-pulse 2s ease-in-out infinite;
+}
+
+@keyframes ny-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.06); }
+}
+
 /* Character intro skip button (always accessible on mobile, also clickable on desktop) */
 #intro-skip-btn {
   position: fixed;

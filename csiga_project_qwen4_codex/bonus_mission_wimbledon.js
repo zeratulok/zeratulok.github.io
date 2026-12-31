@@ -309,6 +309,72 @@
   // December (or the 'winter' cheat) puts the whole road trip under snow.
   function winterOn() { return typeof WINTER_MODE !== 'undefined' && !!WINTER_MODE; }
 
+  // Dec 27 - Jan 1 (or the 'ny' cheat) turns the road trip into a New Year's
+  // Eve night drive: dark sky, stars, moon and fireworks over every scene.
+  function nyOn() { return typeof NY_MODE !== 'undefined' && !!NY_MODE; }
+
+  // New Year fireworks for the road trip. Rockets launch from below the screen
+  // and burst in the night sky. Denser and faster during the finish celebration.
+  function stepNFFireworks(st) {
+    if (!nyOn()) return;
+    if (typeof fwSpawnRocket === 'undefined' || typeof fwStep === 'undefined') return;
+    const fw = st.fw;
+    const now = st.clockMs;
+    const finish = st.phase === 'finish';
+    const maxRockets = finish ? 4 : 3;
+    const gapMin = finish ? 350 : 1100;
+    const gapMax = finish ? 850 : 2700;
+    if (fw.nextAt <= 0) fw.nextAt = now + 300;
+    if (now >= fw.nextAt && fw.rockets.length < maxRockets) {
+      fw.nextAt = now + gapMin + Math.random() * (gapMax - gapMin);
+      fwSpawnRocket(fw.rockets, now, 40 + Math.random() * (W - 80), H + 4,
+        H * (0.08 + Math.random() * 0.27), (Math.random() - 0.5) * 60);
+    }
+    fwStep(fw.rockets, fw.bursts, now);
+  }
+  function drawNYFireworks(g, st) {
+    if (!nyOn()) return;
+    if (typeof fwDraw === 'undefined') return;
+    fwDraw(g, st.fw.rockets, st.fw.bursts, st.clockMs, 0, 0);
+  }
+
+  // New Year night sky: deep gradient, ~34 twinkling stars, crescent moon.
+  function drawNYSky(g, st, groundLine) {
+    const gl = Math.max(40, groundLine);
+    const sky = g.createLinearGradient(0, 0, 0, gl);
+    sky.addColorStop(0, '#0d1533');
+    sky.addColorStop(1, '#24335c');
+    g.fillStyle = sky;
+    g.fillRect(0, 0, W, gl);
+    for (let i = 0; i < 34; i++) {
+      const sx = hash01(i * 7 + 3) * W;
+      const sy = hash01(i * 13 + 11) * gl * 0.8;
+      g.globalAlpha = 0.30 + 0.55 * (0.5 + 0.5 * Math.sin(st.clockMs * 0.002 + i * 1.7));
+      g.fillStyle = '#ffffff';
+      g.fillRect(sx, sy, 2, 2);
+    }
+    g.globalAlpha = 1;
+    const mx = W * 0.85, my = Math.max(28, gl * 0.16);
+    g.fillStyle = '#f5f3ce';
+    g.beginPath(); g.arc(mx, my, 20, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#0d1533';
+    g.beginPath(); g.arc(mx + 8, my - 4, 17, 0, Math.PI * 2); g.fill();
+  }
+
+  // Pulsing golden BÚÉK! for the Wimbledon finish celebration.
+  function drawNYBUEK(g, st) {
+    const pulse = 0.85 + 0.15 * Math.sin(st.clockMs * 0.0035);
+    g.save();
+    g.globalAlpha = pulse;
+    g.textAlign = 'center';
+    g.font = 'bold ' + Math.round(Math.min(64, H * 0.12)) + 'px sans-serif';
+    g.shadowColor = 'rgba(255,215,0,0.8)';
+    g.shadowBlur = 22;
+    g.fillStyle = '#ffd700';
+    g.fillText('BÚÉK!', W / 2, H * 0.09);
+    g.restore();
+  }
+
   // Generic city skyline strip behind the landmarks. Building i sits at
   // x = i*spacing - offset and keeps a stable height, width and roof shape
   // from its index hash, so scrolling never makes the skyline vibrate.
@@ -943,17 +1009,22 @@
   // distant road. Exact float edges shared between consecutive bands + the
   // pass split remove both the green bleed and the vibration.
   function renderRoad(g, track, st) {
+    const ny = nyOn();
     const winter = winterOn();
     const theme = LEG_THEMES[Math.min(st.leg, LEG_THEMES.length - 1)];
-    const grass = winter ? '#e9eef4' : theme.grass;
-    // Sky (winter: cold grey-blue)
-    const sky = g.createLinearGradient(0, 0, 0, Math.round(H * 0.62));
-    sky.addColorStop(0, winter ? '#a7bdd2' : theme.skyTop);
-    sky.addColorStop(1, winter ? '#e2eaf1' : theme.skyBot);
-    g.fillStyle = sky;
-    g.fillRect(0, 0, W, H);
-    drawSunGlow(g, winter);
-    drawClouds(g, st);
+    const grass = ny ? '#b8c4d0' : (winter ? '#e9eef4' : theme.grass);
+    if (ny) {
+      drawNYSky(g, st, Math.round(H * 0.62));
+    } else {
+      // Sky (winter: cold grey-blue)
+      const sky = g.createLinearGradient(0, 0, 0, Math.round(H * 0.62));
+      sky.addColorStop(0, winter ? '#a7bdd2' : theme.skyTop);
+      sky.addColorStop(1, winter ? '#e2eaf1' : theme.skyBot);
+      g.fillStyle = sky;
+      g.fillRect(0, 0, W, H);
+      drawSunGlow(g, winter);
+      drawClouds(g, st);
+    }
 
     const base = Math.floor(st.position / SEG_LEN);
     const basePct = (st.position - base * SEG_LEN) / SEG_LEN;
@@ -969,6 +1040,7 @@
       st.position * 0.012 + curveNow * 30, Math.max(34, W / 18), winter);
     drawSkylineStrip(g, horizon + 2, H * 0.105, winter ? 'rgba(88,104,128,0.55)' : 'rgba(70,85,110,0.55)',
       st.position * 0.02 + curveNow * 60, Math.max(40, W / 14), winter);
+    if (ny) drawNYFireworks(g, st);
 
     // Destination landmark grows as the leg nears its end
     const legStart = legStartSeg(st.leg) * SEG_LEN;
@@ -1160,17 +1232,23 @@
 
   // ---------------- Opening cinematic (side view, Szeged) ----------------
   function renderIntro(g, st) {
+    const ny = nyOn();
     const winter = winterOn();
     const groundY = Math.round(H * 0.70);
-    const sky = g.createLinearGradient(0, 0, 0, groundY);
-    sky.addColorStop(0, winter ? '#a7bdd2' : '#6db3f2');
-    sky.addColorStop(1, winter ? '#e2eaf1' : '#d9eef7');
-    g.fillStyle = sky;
-    g.fillRect(0, 0, W, groundY);
-    drawClouds(g, st);
-    drawSkylineStrip(g, groundY, H * 0.07, winter ? 'rgba(122,138,163,0.5)' : 'rgba(90,105,130,0.5)', st.clockMs * 0.003, Math.max(40, W / 16), winter);
+    if (ny) {
+      drawNYSky(g, st, groundY);
+    } else {
+      const sky = g.createLinearGradient(0, 0, 0, groundY);
+      sky.addColorStop(0, winter ? '#a7bdd2' : '#6db3f2');
+      sky.addColorStop(1, winter ? '#e2eaf1' : '#d9eef7');
+      g.fillStyle = sky;
+      g.fillRect(0, 0, W, groundY);
+      drawClouds(g, st);
+    }
+    drawSkylineStrip(g, groundY, H * 0.07, ny ? 'rgba(24,34,58,0.7)' : (winter ? 'rgba(122,138,163,0.5)' : 'rgba(90,105,130,0.5)'), st.clockMs * 0.003, Math.max(40, W / 16), winter);
+    if (ny) drawNYFireworks(g, st);
     // grass + street (winter: snow-covered)
-    g.fillStyle = winter ? '#e9eef4' : '#79b34a';
+    g.fillStyle = ny ? '#b8c4d0' : (winter ? '#e9eef4' : '#79b34a');
     g.fillRect(0, groundY, W, H - groundY);
     const roadY = Math.round(H * 0.80);
     g.fillStyle = winter ? '#93a1b0' : '#6f6f6f';
@@ -1368,6 +1446,8 @@
       boostActive: 0,      // seconds of boost burst remaining
       boostFlash: 0,       // glow timer when the boost recharges
       boostPrev: false,    // previous boost-key state (rising-edge detection)
+      // New Year fireworks (only stepped/drawn while nyOn())
+      fw: { rockets: [], bursts: [], nextAt: 0 },
       // Difficulty-scaled speeds: cruise, boost and off-road all follow the tier.
       cruiseSpeed: CRUISE * diffCfg.cruiseMul,
       boostSpeed: CRUISE * diffCfg.cruiseMul * BOOST_MULT,
@@ -1944,6 +2024,7 @@
       const dts = Math.min(dt, 50) / 1000;
       st.clockMs += dt;
       st.phaseT += dts;
+      stepNFFireworks(st);
 
       // rotating hints: 3.5s visible, 1s gap, only while driving
       st.hintT += dts;
@@ -3735,6 +3816,7 @@
 
     function renderBorder(g, st) {
       const winter = winterOn();
+      const ny = nyOn();
       const groundY = Math.round(H * 0.70);
       const roadY = Math.round(H * 0.80);
       const step = BORDER_STEPS[st.borderStep] || { id: 'fade', dur: 1.2 };
@@ -3742,15 +3824,19 @@
       const t = st.borderT;
       const sc = Math.max(0.85, Math.min(1.25, H / 600));   // speech-bubble scale
 
-      // sky + clouds + parallax skyline
-      const sky = g.createLinearGradient(0, 0, 0, groundY);
-      sky.addColorStop(0, winter ? '#a7bdd2' : '#6db3f2');
-      sky.addColorStop(1, winter ? '#e2eaf1' : '#d9eef7');
-      g.fillStyle = sky;
-      g.fillRect(0, 0, W, groundY);
-      drawSunGlow(g, winter);
+      // sky (NY: starry night sky; else daytime gradient + sun glow)
+      if (ny) {
+        drawNYSky(g, st, groundY);
+      } else {
+        const sky = g.createLinearGradient(0, 0, 0, groundY);
+        sky.addColorStop(0, winter ? '#a7bdd2' : '#6db3f2');
+        sky.addColorStop(1, winter ? '#e2eaf1' : '#d9eef7');
+        g.fillStyle = sky;
+        g.fillRect(0, 0, W, groundY);
+        drawSunGlow(g, winter);
+      }
       // Distant hills behind the skyline (slow parallax, world-fixed)
-      g.fillStyle = winter ? 'rgba(150,166,186,0.45)' : 'rgba(122,150,120,0.40)';
+      g.fillStyle = ny ? 'rgba(30,42,66,0.6)' : (winter ? 'rgba(150,166,186,0.45)' : 'rgba(122,150,120,0.40)');
       g.beginPath();
       g.moveTo(0, groundY);
       for (let px = 0; px <= W; px += 8) {
@@ -3761,26 +3847,29 @@
       g.lineTo(W, groundY);
       g.closePath();
       g.fill();
-      drawClouds(g, st);
-      drawSkylineStrip(g, groundY, H * 0.07, winter ? 'rgba(122,138,163,0.5)' : 'rgba(90,105,130,0.5)',
+      if (!ny) drawClouds(g, st);
+      drawSkylineStrip(g, groundY, H * 0.07, ny ? 'rgba(24,34,58,0.7)' : (winter ? 'rgba(122,138,163,0.5)' : 'rgba(90,105,130,0.5)'),
         st.borderScroll * 0.3, Math.max(40, W / 16), winter);
-      // A few birds drifting in the sky (ambient, clock-driven like the clouds)
-      g.strokeStyle = winter ? 'rgba(90,100,115,0.55)' : 'rgba(60,70,85,0.6)';
-      g.lineWidth = 1.5;
-      for (let i = 0; i < 3; i++) {
-        const bh = hash01(i * 41 + 9);
-        const bx = ((bh * W + st.clockMs * 0.02 * (0.5 + bh)) % (W + 60)) - 30;
-        const by = H * (0.10 + bh * 0.22);
-        const bs = 4 + bh * 3;
-        g.beginPath();
-        g.moveTo(bx - bs, by);
-        g.quadraticCurveTo(bx - bs / 2, by - bs * 0.7, bx, by);
-        g.quadraticCurveTo(bx + bs / 2, by - bs * 0.7, bx + bs, by);
-        g.stroke();
+      if (ny) drawNYFireworks(g, st);
+      if (!ny) {
+        // A few birds drifting in the sky (ambient, clock-driven like the clouds)
+        g.strokeStyle = winter ? 'rgba(90,100,115,0.55)' : 'rgba(60,70,85,0.6)';
+        g.lineWidth = 1.5;
+        for (let i = 0; i < 3; i++) {
+          const bh = hash01(i * 41 + 9);
+          const bx = ((bh * W + st.clockMs * 0.02 * (0.5 + bh)) % (W + 60)) - 30;
+          const by = H * (0.10 + bh * 0.22);
+          const bs = 4 + bh * 3;
+          g.beginPath();
+          g.moveTo(bx - bs, by);
+          g.quadraticCurveTo(bx - bs / 2, by - bs * 0.7, bx, by);
+          g.quadraticCurveTo(bx + bs / 2, by - bs * 0.7, bx + bs, by);
+          g.stroke();
+        }
       }
 
       // grass + road with scrolling centre dashes
-      g.fillStyle = winter ? '#e9eef4' : '#79b34a';
+      g.fillStyle = ny ? '#b8c4d0' : (winter ? '#e9eef4' : '#79b34a');
       g.fillRect(0, groundY, W, H - groundY);
       g.fillStyle = winter ? '#93a1b0' : '#6f6f6f';
       g.fillRect(0, roadY, W, H - roadY);
@@ -4104,6 +4193,11 @@
       g.textBaseline = 'middle';
       g.font = 'bold ' + Math.round(sgh * 0.46) + 'px sans-serif';
       g.fillText('WAITING AREA', W / 2, H * 0.10 + sgh / 2 + 1);
+      if (nyOn()) {
+        g.fillStyle = '#ffd166';
+        g.font = 'bold ' + Math.round(H * 0.035) + 'px sans-serif';
+        g.fillText('Happy New Year!', W / 2, H * 0.10 - Math.max(18, H * 0.045));
+      }
       // bench silhouette on the right
       const bx = W * 0.84, by = floorY;
       g.fillStyle = 'rgba(52,62,76,0.75)';
@@ -4275,13 +4369,20 @@
 
     function renderFinish(g, st) {
       const winter = winterOn();
-      const sky = g.createLinearGradient(0, 0, 0, H * 0.6);
-      sky.addColorStop(0, winter ? '#a7bdd2' : '#6fb1e8');
-      sky.addColorStop(1, winter ? '#e2eaf1' : '#e9f2e6');
-      g.fillStyle = sky;
-      g.fillRect(0, 0, W, H);
-      // grass surround (winter: snow) - the court stays green
-      g.fillStyle = winter ? '#e9eef4' : '#79b34a';
+      const ny = nyOn();
+      if (ny) {
+        drawNYSky(g, st, Math.round(H * 0.6));
+        g.fillStyle = '#0d1533';
+        g.fillRect(0, Math.round(H * 0.6), W, H - Math.round(H * 0.6));
+      } else {
+        const sky = g.createLinearGradient(0, 0, 0, H * 0.6);
+        sky.addColorStop(0, winter ? '#a7bdd2' : '#6fb1e8');
+        sky.addColorStop(1, winter ? '#e2eaf1' : '#e9f2e6');
+        g.fillStyle = sky;
+        g.fillRect(0, 0, W, H);
+      }
+      // grass surround (winter: snow, NY: pale frost) - the court stays green
+      g.fillStyle = ny ? '#b8c4d0' : (winter ? '#e9eef4' : '#79b34a');
       g.fillRect(0, H * 0.52, W, H * 0.48);
       const courtTop = H * 0.56;
       g.fillStyle = '#2e8b57';
@@ -4335,6 +4436,10 @@
             build: m.female ? 'female' : undefined, hairLen: m.hairLen
           });
         }
+      }
+      if (ny) {
+        drawNYFireworks(g, st);
+        drawNYBUEK(g, st);
       }
       g.save();
       g.textAlign = 'center';

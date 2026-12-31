@@ -170,6 +170,20 @@ const testScript = `
   }
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+  // Season helpers: gameLoop re-checks the real season every 5s of game time,
+  // so tests that force a season pause that check first and restore after.
+  let realSeason = SEASON;
+  function forceSeason(s) {
+    seasonCheckAt = 1e9; // effectively disable the midnight auto-check
+    applySeason(s);
+    recalcLevels();
+  }
+  function restoreSeason() {
+    applySeason(realSeason);
+    recalcLevels();
+    seasonCheckAt = 5000;
+  }
+
   difficulty = 'beginner';
 
   // 1. Every stage: create its state and run ~4s of real frames with shooting
@@ -199,7 +213,9 @@ const testScript = `
   }
   setCharacterSkin('cartoon');
 
-  // 3. Santa flyby: force a full pass in the forest and in Switzerland
+  // 3. Santa flyby: force a full pass in the forest and in Switzerland.
+  //    Santa only flies during the Christmas season (Dec 1-26), so force it.
+  forceSeason('christmas');
   step('santa flyby full pass (forest + swiss)', function () {
     currentChar = 1;
     nextSantaAt = globalClock;
@@ -214,8 +230,11 @@ const testScript = `
     frames(5);
     drawSantaFlyby(1); drawSantaFlyby(4);
   });
+  restoreSeason();
 
-  // 3b. Shootable Santa flyby: both dying animations (sleigh_fire + santa_fall)
+  // 3b. Shootable Santa flyby: both dying animations (sleigh_fire + santa_fall).
+  //      Santa only flies during the Christmas season, so force it here too.
+  forceSeason('christmas');
   step('santa flyby shootable: sleigh_fire and santa_fall animations', function () {
     currentChar = 1;
     const st = charGameStates[1];
@@ -232,8 +251,11 @@ const testScript = `
       if (santaFly !== null) throw new Error('santaFly did not clear after ' + mode);
     }
   });
+  restoreSeason();
 
   // 4. Christmas trees actually render as decorations in both scenes
+  //    (Christmas-season-only, so force that season for the generation check)
+  forceSeason('christmas');
   step('xmastree decorations draw (forest + swiss)', function () {
     for (const idx of [1, 4]) {
       const st = charGameStates[idx];
@@ -244,6 +266,7 @@ const testScript = `
       drawBackground(idx, cam);
     }
   });
+  restoreSeason();
 
   // 5. Winter theme: reversible, decorations, split scenes and Santa gating
   step('winter off: all stages render normal themes', function () {
@@ -292,6 +315,9 @@ const testScript = `
     if (!camOutdoors({ x: 0, y: 0 })) throw new Error('camOutdoors wrong at x=0');
     if (camOutdoors({ x: 4200, y: 0 })) throw new Error('camOutdoors wrong at x=4200');
   });
+  // Santa only flies during the Christmas season, so force it for the flyby
+  // check (winter decorations come along with the Christmas season anyway).
+  forceSeason('christmas');
   step('winter on: snowmen in outdoor scenes + santa visits every scene', function () {
     WINTER_MODE = true;
     recalcLevels();
@@ -307,6 +333,7 @@ const testScript = `
     frames(500);
     if (santaFly !== null) throw new Error('city flyby did not finish in winter');
   });
+  restoreSeason();
 
   // 5b. Winter weapon swap: snowball default, per-character swap, button UI
   step('winter weapon swap: snowball default + swap + button + projectile', function () {
@@ -359,6 +386,9 @@ const testScript = `
 
   // 5c. Bejgli plates in Pali's forest: both variants generate, pali only,
   //     and they draw cleanly at many cameras in both themes
+  // Bejgli plates are Christmas-season-only, so force that season for the
+  // generation check; the drawing loop below still toggles winter itself.
+  forceSeason('christmas');
   step('bejgli decorations: pali-only generation + clean drawing', function () {
     recalcLevels();
     const pali = LEVELS[1].decorations;
@@ -384,6 +414,7 @@ const testScript = `
     WINTER_MODE = true;
     recalcLevels();
   });
+  restoreSeason();
 
   // 6. End scene: exterior walk-in + full interior Christmas timeline, all skins
   step('endgame exterior frames', function () {
@@ -412,6 +443,60 @@ const testScript = `
     });
   }
   setCharacterSkin('cartoon');
+
+  // 6b. New Year end scene: exterior fireworks -> short interior toast -> the
+  //     outdoor party with the big BÚÉK! (renderPubOutsideParty), plus the
+  //     menu banner/UI gating.
+  step('endgame NY outdoor party: phases + renderPubOutsideParty', function () {
+    forceSeason('newyear');
+    gameState = 'endgame';
+    const dur = 5 * 900 + 3200 + 1400;
+    try {
+      // exterior: the fireworks engine spawns rockets over the pub street
+      endState = { start: Date.now() - 3000, phase: 'exterior', exteriorDur: dur };
+      endFw.rockets = []; endFw.bursts = []; endFw.nextAt = globalClock - 10;
+      updateEndFireworks(globalClock);
+      if (endFw.rockets.length !== 1) {
+        throw new Error('NY end fireworks did not spawn a rocket [NY_MODE=' + NY_MODE + ', len=' + endFw.rockets.length + ', gc=' + Math.round(globalClock) + ', nextAt=' + Math.round(endFw.nextAt) + ', fnOK=' + (typeof updateEndFireworks === 'function') + ']');
+      }
+      renderEndgame(vt);
+      // the interior -> outside transition fires 5s into the interior phase
+      endState = { start: Date.now() - (dur + 5200), phase: 'interior', exteriorDur: dur };
+      renderEndgame(vt);
+      if (endState.phase !== 'outside') throw new Error('NY end scene did not move to the outdoor party');
+      // the party renders across the whole walk-out timeline on every skin
+      for (const skin of ['rectangles', 'vector', 'cartoon']) {
+        setCharacterSkin(skin);
+        for (const e of [0, 900, 1800, 2600, 4000, 6000]) {
+          endState = { start: Date.now() - e, phase: 'outside', exteriorDur: dur, outsideStart: 0 };
+          renderEndgame(vt);
+        }
+      }
+      setCharacterSkin('cartoon');
+    } finally {
+      restoreSeason();
+    }
+  });
+
+  step('NY menu UI: ny-ui class + banner visibility', function () {
+    try {
+      forceSeason('newyear');
+      updateWinterUI();
+      if (!document.body.classList.contains('ny-ui')) throw new Error('ny-ui class not applied in newyear');
+      const banner = document.getElementById('ny-banner');
+      if (banner.classList.contains('hidden')) throw new Error('ny-banner hidden in newyear');
+      forceSeason('christmas');
+      updateWinterUI();
+      if (document.body.classList.contains('ny-ui')) throw new Error('ny-ui class still applied in christmas');
+      if (!banner.classList.contains('hidden')) throw new Error('ny-banner visible outside newyear');
+      forceSeason('winter');
+      updateWinterUI();
+      if (document.body.classList.contains('ny-ui')) throw new Error('ny-ui class still applied in plain winter');
+      if (!banner.classList.contains('hidden')) throw new Error('ny-banner visible in plain winter');
+    } finally {
+      restoreSeason();
+    }
+  });
 
   // 7. Winter menu snow overlay: 2s quiet period, slow start, screen-switch
   //    restart, and cleanup when leaving the menus or toggling winter off.
@@ -717,6 +802,100 @@ const testScript = `
     if (!document.getElementById('intro-skip-btn').classList.contains('hidden')) throw new Error('skip button should hide after finish');
     // Second entry in same playthrough does not replay
     if (maybeStartCharIntro(0)) throw new Error('intro should not replay twice in one playthrough');
+  });
+
+  // ---------------- 10. New Year expansion ----------------
+  step('NY: champagne decorations on every level, none outside NY', function () {
+    forceSeason('newyear');
+    try {
+      for (let i = 0; i < 6; i++) {
+        if (!LEVELS[i].decorations.some(function (d) { return d.type === 'champagne'; })) {
+          throw new Error('level ' + i + ' missing champagne decoration under NY');
+        }
+      }
+      forceSeason('winter');
+      for (let i = 0; i < 6; i++) {
+        if (LEVELS[i].decorations.some(function (d) { return d.type === 'champagne'; })) {
+          throw new Error('level ' + i + ' must not have champagne outside the NY season');
+        }
+      }
+    } finally {
+      restoreSeason();
+    }
+  });
+
+  step('NY: gameplay frames on all stages + all skins (party hats/glasses render)', function () {
+    forceSeason('newyear');
+    try {
+      for (const skin of ['rectangles', 'vector', 'cartoon']) {
+        setCharacterSkin(skin);
+        for (let i = 0; i < 6; i++) {
+          currentChar = i;
+          charGameStates[i] = createCharGameState(i);
+          gameState = 'gameplay';
+          frames(60);
+        }
+      }
+      setCharacterSkin('cartoon');
+    } finally {
+      restoreSeason();
+    }
+  });
+
+  step('NY: menu fireworks spawn over the intro screen (independent of snow quiet period)', function () {
+    forceSeason('newyear');
+    try {
+      gameState = 'intro';
+      const intro = document.getElementById('intro-screen');
+      intro.classList.add('active');
+      menuSnowScreen = '';
+      menuFw.rockets = []; menuFw.bursts = []; menuFw.nextAt = 0;
+      let sawFw = false;
+      for (let k = 0; k < 40 && !sawFw; k++) {
+        frames(10);
+        if (menuFw.rockets.length > 0 || menuFw.bursts.length > 0) sawFw = true;
+      }
+      if (!sawFw) {
+        throw new Error('NY menu fireworks did not spawn [age=' + Math.round(globalClock - menuSnowShownAt) + ', nextAt=' + Math.round(menuFw.nextAt) + ']');
+      }
+      intro.classList.remove('active');
+      menuSnowScreen = '';
+      menuFw.rockets = []; menuFw.bursts = []; menuFw.nextAt = 0;
+    } finally {
+      restoreSeason();
+    }
+  });
+
+  step('Wimbledon NY: fireworks spawn + night renders (intro/border/eta/finish/drive)', function () {
+    forceSeason('newyear');
+    try {
+      const def = BONUS_MISSIONS[0][0] || { name: 'Wimbledon', engine: 'wimbledon' };
+      const mg = BONUS_ENGINES.wimbledon.start(0, 0, def);
+      if (!mg) throw new Error('wimbledon engine refused to start under NY');
+      activeMiniGame = mg;
+      gameState = 'bonusminigame';
+      const st = mg._debugState();
+      let sawFw = false;
+      for (let k = 0; k < 40 && !sawFw; k++) {
+        frames(10);
+        if (st.fw.rockets.length > 0 || st.fw.bursts.length > 0) sawFw = true;
+      }
+      if (!sawFw) {
+        throw new Error('Wimbledon NY fireworks did not spawn [clockMs=' + Math.round(st.clockMs) + ', nextAt=' + Math.round(st.fw.nextAt) + ']');
+      }
+      for (const phase of ['intro', 'border', 'eta', 'finish']) {
+        st.phase = phase;
+        st.phaseT = 3;
+        mg.render(vt, false);
+      }
+      st.phase = 'drive';
+      frames(5);
+      mg.destroy();
+      activeMiniGame = null;
+      gameState = 'gameplay';
+    } finally {
+      restoreSeason();
+    }
   });
 
   // The hint chain reschedules itself forever (the inner 1600ms rotate timer
