@@ -68,8 +68,7 @@ Never use `git reset --hard` — rebase is the established, non-destructive path
     diff -r --exclude=.git /home/zeratulok/csiga_project_qwen4_codex \
       /home/zeratulok/zeratulok.github.io/csiga_project_qwen4_codex && echo FOLDERS_IDENTICAL
 
-## Last known good deploy (2026-12-29)
+## Last known good deploy (2026-12-31)
 
-- Project HEAD: `83be5e6` (clean tree) - bonus mission completion no longer blocks the main mission: completeBonusMission clears activeBonus and hands the slot a fresh main-mission instance; finishMiniGame clears activeBonus for engine missions; carried: dunkirk test cheat (94e8c06), ETA outro frozen road dashes (a52060f)
-- Site deploy commit: `fbf2d2f` ("Update csiga_project_qwen4_codex to 83be5e6: ..."), pushed on top of `c879c37`; build `built @ fbf2d2f`, live game.js verified to contain the completeBonusMission fix, site HTTP 200
-- A doc-only refresh of this section (DEPLOY.md update) follows immediately after `fbf2d2f`; that doc deploy is the new parity baseline
+- Project HEAD: `4df0c7c` (clean tree) - New Year party expansion (party hats on all skins, star glasses, champagne decorations, menu fireworks, Wimbledon NY night) plus the plain party hat without the pompom top; full 42-test smoke suite passing
+- Site deploy commit: `64efc3a` ("Update csiga_project_qwen4_codex to 4df0c7c: ..."), pushed on top of `32fdc53`; build `built @ 64efc3a`, live game.js verified to contain no pompom draw call, site HTTP 200
