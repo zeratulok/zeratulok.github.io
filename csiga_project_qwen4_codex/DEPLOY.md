@@ -68,7 +68,7 @@ Never use `git reset --hard` — rebase is the established, non-destructive path
     diff -r --exclude=.git /home/zeratulok/csiga_project_qwen4_codex \
       /home/zeratulok/zeratulok.github.io/csiga_project_qwen4_codex && echo FOLDERS_IDENTICAL
 
-## Last known good deploy (2026-12-31)
+## Last known good deploy (2027-01-01)
 
-- Project HEAD: `4df0c7c` (clean tree) - New Year party expansion (party hats on all skins, star glasses, champagne decorations, menu fireworks, Wimbledon NY night) plus the plain party hat without the pompom top; full 42-test smoke suite passing
-- Site deploy commit: `64efc3a` ("Update csiga_project_qwen4_codex to 4df0c7c: ..."), pushed on top of `32fdc53`; build `built @ 64efc3a`, live game.js verified to contain no pompom draw call, site HTTP 200
+- Project HEAD: `f5ff8f8` (clean tree) - season fix: New Year theme ends Dec 31, Jan 1+ is plain winter (no NY bits, no Santa); season-boundary test plus hermetic Santa-flyby tests (no shooters, fresh life pool) fix the flaky gameover freeze; full 43-test smoke suite passing (verified twice)
+- Site deploy commit: `123e041` ("Update csiga_project_qwen4_codex to f5ff8f8: ..."), pushed on top of `d34a3c6`; build `built @ 123e041`, live game.js verified to contain `if (m === 0) return 'winter'` and none of the old `day === 1 ? 'newyear'` branch, site HTTP 200
