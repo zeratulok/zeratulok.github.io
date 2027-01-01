@@ -238,6 +238,11 @@ const testScript = `
   step('santa flyby shootable: sleigh_fire and santa_fall animations', function () {
     currentChar = 1;
     const st = charGameStates[1];
+    // Hermetic: no shooters and a fresh life pool, so combat can never trigger
+    // gameover mid-animation and freeze the flyby (flaky failure).
+    st.enemies.length = 0;
+    st.enemyProjectiles.length = 0;
+    lives = 3;
     for (const mode of ['sleigh_fire', 'santa_fall']) {
       santaFly = { start: globalClock - 2500, dur: 7000, dir: 1, baseY: 90, hitMode: null };
       const pos = santaFlyPos(santaFly, globalClock);
@@ -329,6 +334,11 @@ const testScript = `
       }
     }
     currentChar = 0;
+    // Hermetic: no shooters and a fresh life pool, so combat can never trigger
+    // gameover mid-check and freeze the flyby (flaky failure).
+    charGameStates[0].enemies.length = 0;
+    charGameStates[0].enemyProjectiles.length = 0;
+    lives = 3;
     nextSantaAt = globalClock;
     frames(500);
     if (santaFly !== null) throw new Error('city flyby did not finish in winter');
@@ -895,6 +905,27 @@ const testScript = `
       gameState = 'gameplay';
     } finally {
       restoreSeason();
+    }
+  });
+
+  step('season date boundaries: NY ends Dec 31, plain winter Jan 1-Feb 1', function () {
+    const cases = [
+      ['christmas', new Date(2026, 11, 1)],
+      ['christmas', new Date(2026, 11, 26)],
+      ['newyear', new Date(2026, 11, 27)],
+      ['newyear', new Date(2026, 11, 31)],
+      ['winter', new Date(2027, 0, 1)],
+      ['winter', new Date(2027, 0, 31)],
+      ['winter', new Date(2027, 1, 1)],
+      ['none', new Date(2027, 1, 2)],
+      ['none', new Date(2026, 10, 30)],
+      ['none', new Date(2027, 2, 1)]
+    ];
+    for (const c of cases) {
+      const got = computeSeason(c[1]);
+      if (got !== c[0]) {
+        throw new Error('computeSeason(' + c[1].toDateString() + ') = ' + got + ', expected ' + c[0]);
+      }
     }
   });
 

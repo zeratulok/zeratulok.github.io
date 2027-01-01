@@ -684,8 +684,8 @@ let globalClock = 0;
 // --- Seasonal themes --------------------------------------------------------
 // Three windows, driven by the real-world date:
 //   Dec 1-26       christmas: trees, bejglis, Santa flybys, pub surprise
-//   Dec 27-Jan 1   newyear:   night sky, fireworks, confetti, balloons, BÚÉK!
-//   Jan 2-Feb 1    winter:    plain winter (snow, gear, snowballs only)
+//   Dec 27-31      newyear:   night sky, fireworks, confetti, balloons, BÚÉK!
+//   Jan 1-Feb 1    winter:    plain winter (snow, gear, snowballs only)
 // Outside those windows the game uses the normal themes. Snow, winter gear,
 // the snowball weapon and the split scenes belong to every winter window
 // (WINTER_MODE); Christmas-only bits are gated by XMAS_MODE, New Year bits
@@ -694,7 +694,7 @@ let globalClock = 0;
 function computeSeason(d) {
   const m = d.getMonth(), day = d.getDate();
   if (m === 11) return day <= 26 ? 'christmas' : 'newyear';
-  if (m === 0) return day === 1 ? 'newyear' : 'winter';
+  if (m === 0) return 'winter';
   if (m === 1) return day === 1 ? 'winter' : 'none';
   return 'none';
 }
